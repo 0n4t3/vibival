@@ -960,6 +960,11 @@ const RECIPES := [
 	{"out": "bow_drill", "n": 1, "in": {"stick": 2, "string": 1}, "where": "swamp", "tier": "bench", "known_by": "spindle",
 		"cat": "Fire", "act": "steps", "verb": "String the bow drill",
 		"how": "Click each end of the bow to tie the string, then loop it around the drill."},
+	# `difficulty`: only in a world whose level has that key on (Game.DIFFICULTY):
+	# Casual's bow drill, strung with cordage by hand and known from the start.
+	{"out": "bow_drill", "n": 1, "in": {"stick": 2, "cordage": 1}, "where": "swamp", "tier": "hand", "difficulty": "bow_drill_cordage",
+		"cat": "Fire", "act": "steps", "verb": "String the bow drill with cordage",
+		"how": "Click each end of the bow to tie the cordage, then loop it around the drill."},
 
 	# Sealing a pot of preserves: the pot's contents carry over (work_spot.gd).
 	{"out": "pot_sealed", "n": 1, "in": {"pot_preserves": 1, "wooden_cap": 1, "wax": 1}, "where": "swamp", "tier": "hand", "seal": true,
@@ -1798,13 +1803,28 @@ func hangs_on_rack(id: String) -> bool:
 	return d.has("edge") or d.has("damage") or not tags.is_empty()
 
 
+func life(id: String) -> float:
+	## Seconds until it rots or burns out: its `decay`. A lit torch burns the
+	## world's `light` times as long (Casual: 3x, difficulty.md).
+	var d := float(def(id).get("decay", 0.0))
+	if id == "torch_lit":
+		d *= float(Game.diff("light", 1.0))
+	return d
+
+
 func is_food(id: String) -> bool:
 	var d: Dictionary = def(id)
 	return d.has("energy") or d.has("water")
 
 
 func recipes_for(where: String, tiers: Array = TIERS) -> Array:
-	return RECIPES.filter(func(r): return r.where == where and r.tier in tiers)
+	return RECIPES.filter(func(r): return r.where == where and r.tier in tiers and level_has(r))
+
+
+func level_has(r: Dictionary) -> bool:
+	## Whether a recipe is in the current world's level: one with
+	## `difficulty` only where Game.DIFFICULTY turns that key on.
+	return not r.has("difficulty") or bool(Game.diff(r.difficulty, false))
 
 
 func recipe_for(out: String, where := "") -> Dictionary:

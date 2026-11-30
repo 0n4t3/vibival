@@ -60,7 +60,8 @@ Vibival has two kinds of save, and each world keeps its own.
 The game saves **every time you sleep**, a daytime nap as well as a night's
 sleep (after an attack wakes you, once you have survived 30 seconds). A
 [bedroll](#the-bedroll) also saves without sleeping. When you die you can
-**wake at your last camp**, back where you last slept.
+**wake at your last camp**, back where you last slept (not in a
+[permadeath](difficulty.md#permadeath) world).
 
 ### Save and quit
 
@@ -77,11 +78,15 @@ leaves your saves as they were.
 
 Every world has a name, its own map, and its own camp and quit saves.
 
-- **New world**: name it, then start in the lab tutorial or go straight to
-  the swamp.
+- **New world**: name it, pick its [difficulty](difficulty.md) (Casual,
+  Normal or Scarce) and whether it has permadeath, then start in the lab
+  tutorial or go straight to the swamp. The level and permadeath can't be
+  changed later.
 - **Continue**: resumes the world you played last that has a save.
 - **Load world**: lists every world with its day and when you last played
-  it. **Load** continues it. A world with nothing saved yet shows **Start**,
+  it, marked `[casual]`, `[scarce]` or `[permadeath]` where that applies. A
+  permadeath world you died in shows "Died on day N" and can only be
+  exported or deleted. **Load** continues it. A world with nothing saved yet shows **Start**,
   which begins it again from the beginning. **Rename** lets you type a new
   name; press Enter or **Save** to keep it. **Delete** asks you to press it a
   second time to confirm.

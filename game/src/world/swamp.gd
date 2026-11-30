@@ -1365,7 +1365,10 @@ func _spawn_amphibians() -> void:
 		want = "hide"
 	elif roaming < EOGYRINUS_MAX and Game.time > _calm_until and _rng.randf() < EOGYRINUS_CHANCE:
 		var roll := _rng.randf()
-		want = "bank" if roll < 0.6 else ("water" if roll < 0.85 else "inland")
+		if Game.diff("eog_inland", true):
+			want = "bank" if roll < 0.6 else ("water" if roll < 0.85 else "inland")
+		else:
+			want = "shore" if roll < 0.7 else "water"  # Casual: only along the shoreline
 	if want == "":
 		return
 	var spot := amphibian_spot(want, player.global_position)
@@ -1380,6 +1383,8 @@ func _spawn_amphibians() -> void:
 func amphibian_spot(want: String, p: Vector3) -> Array:
 	## [position, water home] for an amphibian spawn of the given kind somewhere
 	## around p, or [] when no place was found this time.
+	## "shore" (Casual's Eogyrinus) is "bank" with deep swamp water close by,
+	## where Uranocentrodon bask, never by a puddle or pond.
 	var tries: int = {"bask": 8, "hide": 20, "inland": 24}.get(want, 40)
 	for attempt in tries:
 		var a := _rng.randf() * TAU
@@ -1400,11 +1405,11 @@ func amphibian_spot(want: String, p: Vector3) -> Array:
 				water = water_point(pos, 15.0, -0.9)
 				if not water.is_finite():
 					water = pos
-			"bank":
+			"bank", "shore":
 				# Eogyrinus on dry ground a short way up from the water.
 				if pos.y < 0.1 or pos.y > 0.9 or terrain.rockiness(pos.x, pos.z) > 0.3:
 					continue
-				water = water_point(pos, 14.0)
+				water = water_point(pos, 14.0, -0.9 if want == "shore" else -0.3)
 			"water":
 				if pos.y > -0.5 or pos.y < -1.8:
 					continue
@@ -1662,6 +1667,8 @@ func draw_to_guts(pile: Node3D, kind: String) -> Node3D:
 	## Haptodus), by day as well as by night. Only Arthropleura in the calm
 	## first minutes. It turns up 30-50 m from the bait, out of the player's
 	## sight if it can, and comes hungry.
+	if kind == "eogyrinus" and not Game.diff("eog_drawn", true):
+		return null  # Casual: Eogyrinus keeps to the bank
 	var at: Vector3 = pile.global_position
 	var sp := kind
 	if kind == "medium":
@@ -3290,6 +3297,13 @@ func _on_player_died() -> void:
 		how = ("A %s mauled you.\n" % who if player.grabbed_by.mode == "land" else "A %s dragged you into the swamp.\n" % who) + how
 	elif DEATHS.has(cause):
 		how = DEATHS[cause] + "\n" + how
+	if Game.permadeath:
+		# Permadeath: the world ends here. It stays in the Load world list as
+		# a record of how it went, and can't be played again.
+		close_work()
+		Game.end_world(_world_state())
+		hud.show_death(how + "\n\nPermadeath: this world has ended.", false)
+		return
 	# So a save can't be stuck dying of the same thing, it is eased a step in
 	# whatever killed you (Survival.ease).
 	if EASED.has(cause) and Game.ease_saves(cause):

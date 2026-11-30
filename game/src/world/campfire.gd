@@ -218,10 +218,11 @@ func _process(delta: float) -> void:
 	if not lit:
 		_cool(delta, rate)
 		return
-	var burn := minf(delta * rate, fuel)
+	var light: float = Game.diff("light", 1.0)  # Casual: fuel lasts 3x as long
+	var burn := minf(delta * rate / light, fuel)
 	fuel -= burn
 	burned += burn
-	burn_t += burn / rate
+	burn_t += burn * light / rate
 	if fuel <= 0.0:
 		fuel = 0.0
 		_set_lit(false)
@@ -338,7 +339,7 @@ func _give(id: String, n: int) -> void:
 func prompt(_player: Node) -> String:
 	var held: String = Game.inventory.held_id()
 	var def := Items.def(held)
-	var status := "burning, %ds of fuel" % int(fuel) if lit else ("glowing coals" if glowing() else ("an ember in the tinder" if ember > 0.0 else "unlit"))
+	var status := "burning, %ds of fuel" % int(fuel * Game.diff("light", 1.0)) if lit else ("glowing coals" if glowing() else ("an ember in the tinder" if ember > 0.0 else "unlit"))
 	var n := SPOTS - cooking.count(null)
 	if n > 0:
 		status += ", %d by the fire" % n

@@ -223,7 +223,8 @@ func spend(e: float, w := 0.0) -> void:
 	## blow). The hidden reserve goes first.
 	if dead or no_needs:
 		return
-	_drain(e, w)
+	var m: float = Game.diff("needs", 1.0)  # Casual: 40% less
+	_drain(e * m, w * m)
 
 
 func _drain(e: float, w: float) -> void:
@@ -476,7 +477,8 @@ func tick(delta: float, sprinting: bool, swimming: bool, wading := false, sleepi
 	if not sleeping:
 		e_use += act[0]
 		w_use += act[1]
-	_drain(e_use * delta, w_use * delta)
+	var needs: float = Game.diff("needs", 1.0)  # Casual: hunger and thirst 40% slower
+	_drain(e_use * delta * needs, w_use * delta * needs)
 	stomach = maxf(stomach - STOMACH_EMPTY * delta, 0.0)
 	var nd := NUTRIENT_DRAIN * (0.6 if sleeping else 1.0) * delta
 	protein = maxf(protein - nd, 0.0)
@@ -604,7 +606,7 @@ func _tick_wounds(delta: float, wet: bool, sleeping: bool) -> float:
 		if w.sev <= 0.0 and w.inf == INF_NONE and w.bleed == 0:
 			wounds.erase(w)
 			status.emit("A wound has healed.")
-	return lost
+	return lost * Game.diff("bleed", 1.0)  # Casual: 40% slower
 
 
 func _tick_infection(w: Dictionary, delta: float, resist: float) -> void:
@@ -613,7 +615,10 @@ func _tick_infection(w: Dictionary, delta: float, resist: float) -> void:
 		# brings infection.
 		if w.dirt <= 0.05 and w.cover != "":
 			return
-		var chance: float = INFECT_RATE * w.dirt * resist * (3.0 if w.cover == "suture" else (0.5 if w.cover != "" else 1.0))   # dirt stitched in
+		# Casual: only a deep wound or a mauling can go bad, and less often.
+		if w.sev < Game.diff("infect_min", 0.0):
+			return
+		var chance: float = INFECT_RATE * Game.diff("infect", 1.0) * w.dirt * resist * (3.0 if w.cover == "suture" else (0.5 if w.cover != "" else 1.0))   # dirt stitched in
 		if randf() < chance * delta:
 			_set_inf(w, INF_MINOR)
 			w.early = Game.time < EARLY_TIME
@@ -703,6 +708,7 @@ static func bleed_for(severity: float) -> int:
 func add_wound(severity: float, dirt: float, source: String) -> void:
 	if dead or god:
 		return
+	severity = minf(severity, Game.diff("wound_cap", 1.0))  # Casual: never a major bleed
 	var level: int = _new_wound(severity, dirt, source).bleed
 	if level >= 2:
 		status.emit("You are bleeding %s. Apply pressure (Health tab)." % ("heavily" if level == 3 else "steadily"))
@@ -733,8 +739,8 @@ func reopen() -> bool:
 
 
 func break_limb(limb: String) -> void:
-	if dead or god:
-		return
+	if dead or god or not Game.diff("limbs", true):
+		return  # Casual: no broken bones or sprains
 	limbs[limb] = maxi(int(limbs.get(limb, 0)), MEND[limb])
 	status.emit({"arm": "Your arm snaps. It is broken.", "leg": "Your leg gives way under you. It is broken.",
 			"ankle": "You land badly and twist your ankle."}[limb])

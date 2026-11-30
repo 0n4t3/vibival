@@ -166,7 +166,7 @@ func haul_lift() -> float:
 func haul_prompt(_player: Node) -> String:
 	var bin := _compost_bin(_player)
 	if bin:
-		return "Put the %s in the compost [E]   (+10, slows it to %d days; Q puts it down)" % [haul_name(), roundi(bin.DAYS * bin.WOODY["log"])]
+		return "Put the %s in the compost [E]   (+10, slows it to %d days; Q puts it down)" % [haul_name(), roundi(bin.DAYS * bin.WOODY["log"] * float(Game.diff("compost", 1.0)))]
 	var site := _stilt_site(_player)
 	if site and _stilt_wood(site):
 		return "%s with this log [E]   (Q puts it down)" % site.next_part().verb

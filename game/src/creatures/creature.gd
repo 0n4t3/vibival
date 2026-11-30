@@ -3217,6 +3217,16 @@ func fended(player: Node3D, dmg: float) -> void:
 		Sfx.play_at("croak", global_position, 4.0)
 
 
+func meat_cuts() -> int:
+	## Pieces of meat a medium or large carcass is cut into: `drops.raw_meat`
+	## (or its `meat`), halved and rounded down on Scarce (difficulty.md).
+	## Small animals, roasted whole, are the same on every level.
+	var n: int = def.drops.get(def.get("meat", "raw_meat"), 1)
+	if def.get("size", "") in ["medium", "large"]:
+		n = maxi(floori(n * float(Game.diff("meat", 1.0))), 1)
+	return n
+
+
 func _die(killer: Node3D = null) -> void:
 	dead = true
 	state = "dead"
@@ -3224,7 +3234,7 @@ func _die(killer: Node3D = null) -> void:
 	if _body:
 		_body.rotation.x = 0.0  # killed mid-stagger: no rearing carcass
 	died_at = Game.time
-	cuts_left = def.drops.get(def.get("meat", "raw_meat"), 1)
+	cuts_left = meat_cuts()
 	drawn = false
 	if _victim and is_instance_valid(_victim):
 		_victim.release_grab()
@@ -3315,7 +3325,7 @@ func _show_stage() -> void:
 	## A skinned carcass looks raw; one being cut up shrinks with the meat.
 	if _body == null:
 		return
-	var full: float = maxf(def.drops.get(def.get("meat", "raw_meat"), 1), 1)
+	var full: float = maxf(meat_cuts(), 1)
 	_body.scale = Vector3.ONE * _base_scale * (lerpf(0.55, 1.0, cuts_left / full) if stage == "skinned" else 1.0)
 	var tint: Variant = null
 	if stage == "skinned":

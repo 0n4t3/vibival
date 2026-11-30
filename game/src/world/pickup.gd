@@ -52,7 +52,7 @@ func _process(_delta: float) -> void:
 				Game.taken[uid] = true
 			queue_free()
 		return
-	if age < float(def.get("decay", 0.0)):
+	if age < Items.life(item_id):
 		return
 	var into: String = "" if def.get("goes_out", false) else def.get("spoil", "rotten")
 	if into == "":

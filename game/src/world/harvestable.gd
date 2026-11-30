@@ -13,6 +13,8 @@ extends StaticBody3D
 const SHOVEL_BONUS := 4  # a clay bank dug with a shovel gives this many times the clay
 const FEED_CUT := 0.3  # compost worked in round a growing plant cuts this much off the time it has left (plot.gd, stump.gd)
 const FED_WITHIN := 1440.0  # a game day: compost this soon after picking a planted kind with `fed_regrow` gives that regrow time
+const NEVER := 1.0e12       # Game.harvested time for a wild plant that never grows back (Scarce)
+const WILD_ONCE := ["fern", "seed_fern"]  # the wild kinds Scarce's `wild_regrow` stops regrowing
 
 const KINDS := {
 	"seed_fern": {"name": "Seed Fern", "verb": "Gather seeds", "mesh": "seed_fern", "bare": "seed_fern_bare",
@@ -119,8 +121,25 @@ func _refresh() -> void:
 
 
 func growing() -> bool:
-	## A plant growing back (logs and clay banks only fill up again).
-	return not is_ready() and not kind in ["rotting_log", "clay_bank", "copper_outcrop"]
+	## A plant growing back (logs and clay banks only fill up again). Not a
+	## wild one that never will (Scarce).
+	return not is_ready() and not kind in ["rotting_log", "clay_bank", "copper_outcrop"] and not never_back()
+
+
+func never_back() -> bool:
+	## Picked clean on Scarce, a wild fern or seed fern never grows back.
+	return _ready_time >= NEVER
+
+
+static func grow_mult(k: String) -> float:
+	## The world's farming speed for a planted kind (`fed_regrow`): Casual
+	## 0.6, Scarce 2. Wild plants regrow alike on every level.
+	return float(Game.diff("grow", 1.0)) if KINDS[k].has("fed_regrow") else 1.0
+
+
+static func yield_mult(k: String) -> int:
+	## Casual doubles what plants, rotting logs and clay banks give (not ore).
+	return int(Game.diff("yield", 1.0)) if k != "copper_outcrop" else 1
 
 
 func feed(_player: Node) -> bool:
@@ -133,7 +152,7 @@ func feed(_player: Node) -> bool:
 	var rec: Dictionary = Game.plantings.get(uid, {})
 	if def.has("fed_regrow") and rec.has("seeds_picked") and not rec.get("seeds_fed", false) \
 			and Game.time - float(rec.seeds_picked) <= FED_WITHIN:
-		_ready_time = minf(_ready_time, float(rec.seeds_picked) + float(def.fed_regrow) * Game.DAY_LENGTH)
+		_ready_time = minf(_ready_time, float(rec.seeds_picked) + float(def.fed_regrow) * grow_mult(kind) * Game.DAY_LENGTH)
 		rec.seeds_fed = true
 	else:
 		_ready_time -= (_ready_time - Game.time) * FEED_CUT
@@ -159,9 +178,10 @@ static func fed_note(left: float) -> void:
 
 
 func regrow_time() -> float:
-	## Seconds until it can be harvested again, rolled within the kind's range.
+	## Seconds until it can be harvested again, rolled within the kind's range
+	## (and the world's farming speed, for a planted one).
 	var r: Array = KINDS[kind].regrow
-	return _rng.randf_range(r[0], r[1]) * Game.DAY_LENGTH
+	return _rng.randf_range(r[0], r[1]) * Game.DAY_LENGTH * grow_mult(kind)
 
 
 func prompt(_player: Node) -> String:
@@ -173,6 +193,8 @@ func prompt(_player: Node) -> String:
 		_refresh()
 		if Game.inventory.held_id() == "compost" and growing():
 			return "%s (picked clean)%s" % [def.name, feed_hint(_ready_time - Game.time)]
+		if never_back():
+			return "%s (picked clean: it won't grow back, but dug up and planted it would)" % def.name
 		return "%s (picked clean)" % def.name
 	if def.has("shovel_bonus") and _shovel(held):
 		return "%s with the shovel [E]   (%d times as much)" % [def.verb, SHOVEL_BONUS]
@@ -194,7 +216,7 @@ func interact(_player: Node) -> void:
 	var got := []
 	for id in def.yield:
 		var r: Array = def.yield[id]
-		var n := _rng.randi_range(r[0], r[1]) * (2 if Game.plantings.get(uid, {}).get("fed", false) else 1)
+		var n := _rng.randi_range(r[0], r[1]) * (2 if Game.plantings.get(uid, {}).get("fed", false) else 1) * yield_mult(kind)
 		if def.get("cut_bonus", "") == id and Game.inventory.has_tag("cut"):
 			n += 2
 		if def.get("shovel_bonus", "") == id and _shovel(Game.inventory.held_id()):
@@ -210,6 +232,8 @@ func interact(_player: Node) -> void:
 	Sfx.play("pickup", -8.0)
 	Game.notify("Gathered " + ", ".join(got) if not got.is_empty() else "Found nothing useful.")
 	_ready_time = Game.time + regrow_time()
+	if kind in WILD_ONCE and not Game.diff("wild_regrow", true):
+		_ready_time = NEVER  # Scarce: a wild fern or seed fern grows back only if planted
 	Game.harvested[uid] = _ready_time
 	if def.has("fed_regrow") and Game.plantings.has(uid):
 		# When it was picked, for compost worked in soon after (feed).
@@ -247,6 +271,8 @@ func dig(slow := false) -> void:
 	if is_ready():
 		for id in def.get("dig_ready", {}):
 			got[id] = got.get(id, 0) + int(def.dig_ready[id])
+	for id in got:
+		got[id] *= yield_mult(kind)
 	var words := []
 	var world: Node = Game.player.world if Game.player else null
 	for id in got:

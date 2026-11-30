@@ -60,6 +60,11 @@ func _ready() -> void:
 	title.text = "Debug"
 	title.add_theme_font_size_override("font_size", 24)
 	vb.add_child(title)
+	# The world's level is fixed when it is made: shown, not changed here.
+	var level := _label("Difficulty: %s (set when the world was made)" % Game.DIFFICULTY_NAMES.get(Game.difficulty, Game.difficulty))
+	level.name = "Difficulty"
+	level.modulate = Color(1, 1, 1, 0.75)
+	vb.add_child(level)
 
 	var t := _row(vb, "Time")
 	t.add_child(_label("Day"))

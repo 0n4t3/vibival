@@ -24,6 +24,7 @@ does.
   to deal with it, including how to get water without being eaten.
 - [Sleeping and saving](sleeping-and-saving.md): sleep risk, the bedroll,
   camp saves, save and quit, named worlds, and debug worlds.
+- [Difficulty](difficulty.md): Casual, Normal and Scarce, and permadeath.
 - [Stashes and waypoints](stashes-and-waypoints.md): leaving a sack of
   supplies on the ground, and marking a spot to find your way back.
 - [Boats and metals](boats-and-metals.md): docks, rafts, the rocky

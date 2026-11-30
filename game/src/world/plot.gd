@@ -63,7 +63,7 @@ static func settle(id: String) -> String:
 		var def := Items.def(rec.get("item", {}).get("id", ""))
 		var sprout := since + FILL_AFTER
 		var fed: bool = rec.get("compost", false)
-		rec.days = GROW_DAYS * (0.5 if fed else 1.0)
+		rec.days = GROW_DAYS * float(Game.diff("grow", 1.0)) * (0.5 if fed else 1.0)  # Casual 0.6, Scarce 2
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash(id)
 		if def.has("plant_tree"):

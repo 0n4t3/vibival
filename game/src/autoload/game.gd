@@ -35,7 +35,8 @@ extends Node
 ## --crater=METRES (a fresh meteorite crater that far ahead), --meteor-fall=S
 ## (a daytime meteor shower that brings a meteorite down after S seconds),
 ## --only=group,... (tests: run only those groups), --load-worlds (the title
-## opens on Load world).
+## opens on Load world), --difficulty=casual|normal|scarce and --permadeath
+## (the dev world's level, difficulty.md).
 
 signal message(text: String)
 signal picked(id: String)
@@ -93,6 +94,44 @@ var player: Node3D = null
 # these off. Kept in world.json with the world.
 var debug := false
 var cheats := {"damage": true, "needs": true, "hostile": true}
+# The world's difficulty level, chosen when it is made and fixed after
+# (difficulty.md): "casual", "normal" (the balance target) or "scarce", and
+# permadeath (dying ends the world). Kept in world.json with the world.
+var difficulty := "normal"
+var permadeath := false
+const DIFFICULTIES := ["casual", "normal", "scarce"]
+const DIFFICULTY_NAMES := {"casual": "Casual", "normal": "Normal", "scarce": "Scarce"}
+const DIFFICULTY_TEXT := {
+	"casual": "No tripping, broken bones or sprains, no major bleeds, fewer infections. Hunger, thirst and bleeding 40% slower, farming 40% faster, plant and clay yields doubled, light lasts 3x as long, Eogyrinus only on the bank.",
+	"normal": "The game as it is meant to be played.",
+	"scarce": "Wild ferns and seed ferns never grow back once picked, crops take twice as long, and medium and large animals and fish give half the meat.",
+}
+## What each level changes from Normal (an empty Normal: every rule reads its
+## default through diff()). Combat numbers are the same on every level.
+const DIFFICULTY := {
+	"casual": {
+		"needs": 0.6,          # energy and water drain, and what actions cost (Survival)
+		"bleed": 0.6,          # blood lost from wounds and in large amphibians' jaws
+		"limbs": false,        # no broken arms or legs, no sprained ankles
+		"infect": 0.4,         # INFECT_RATE share
+		"infect_min": 0.35,    # no infection sets in on a wound shallower than this
+		"wound_cap": 0.549,    # every wound stays below a major one (Survival.bleed_for)
+		"trip": false,         # never trip
+		"grow": 0.6,           # crops, planted trees and planted ferns' regrowth
+		"compost": 0.6,        # a compost basket's time
+		"yield": 2.0,          # what a Harvestable gives (plants, rotting logs, clay)
+		"eog_inland": false,   # Eogyrinus spawns only along the shoreline
+		"eog_drawn": false,    # and is never drawn by guts or a carcass
+		"light": 3.0,          # torches, lanterns, hung lamps and campfire fuel last this many times as long
+		"bow_drill_cordage": true,  # a hand-made bow drill from cordage, known from the start
+	},
+	"normal": {},
+	"scarce": {
+		"wild_regrow": false,  # a wild fern or seed fern picked never grows back
+		"grow": 2.0,
+		"meat": 0.5,           # medium and large animals and fish cut up: half the meat, rounded down
+	},
+}
 var creatures: Array = []
 var fires: Array = []
 var houses: Array = []      # house sites and finished houses (house.gd)
@@ -133,13 +172,13 @@ func _ready() -> void:
 			use_world(latest.id)
 			load_game.call_deferred()
 	elif dev.has("start") and dev["start"] != "title":
-		use_world(create_world("Dev", "dev", dev.has("debug")))
+		use_world(create_world("Dev", "dev", dev.has("debug"), dev.get("difficulty", "normal"), dev.has("permadeath")))
 		start_new_game.call_deferred(dev["start"] == "lab")
 
 
-func new_world(world_name_in: String, tutorial: bool, debug_world := false) -> void:
+func new_world(world_name_in: String, tutorial: bool, debug_world := false, level := "normal", perma := false) -> void:
 	## Title screen: create a world with this name and start playing it.
-	use_world(create_world(world_name_in, "", debug_world))
+	use_world(create_world(world_name_in, "", debug_world, level, perma))
 	start_new_game(tutorial)
 
 
@@ -247,21 +286,38 @@ func world_dir(id: String) -> String:
 	return worlds_dir.path_join(id)
 
 
+func diff(key: String, default: Variant) -> Variant:
+	## The current world's difficulty value for `key` (DIFFICULTY), or
+	## `default`: what Normal does.
+	return DIFFICULTY.get(difficulty, {}).get(key, default)
+
+
+static func level_of(meta: Dictionary) -> String:
+	## A world's level from its world.json: a world from before difficulty
+	## levels (or with one this version doesn't know) is Normal.
+	var d := str(meta.get("difficulty", "normal"))
+	return d if d in DIFFICULTIES else "normal"
+
+
 func use_world(id: String) -> void:
 	world_id = id
 	save_path = world_dir(id).path_join("save.json")
 	var meta := _read_json(world_dir(id).path_join("world.json"))
 	world_name = meta.get("name", id)
 	debug = bool(meta.get("debug", false))
+	difficulty = level_of(meta)
+	permadeath = bool(meta.get("permadeath", false)) and not debug
 	cheats = {"damage": true, "needs": true, "hostile": true}
 	if debug:
 		for k in cheats:
 			cheats[k] = bool(meta.get("cheats", {}).get(k, true))
 
 
-func create_world(name_in: String, fixed_id := "", debug_world := false) -> String:
+func create_world(name_in: String, fixed_id := "", debug_world := false, level := "normal", perma := false) -> String:
 	## Makes the folder for a new world and returns its id. The id comes from
 	## the name, made unique; `fixed_id` reuses one folder (the dev world).
+	## `level` and `perma` (permadeath, never for a debug world) are fixed
+	## for good.
 	var display := name_in.strip_edges()
 	if display == "":
 		display = "World"
@@ -280,7 +336,8 @@ func create_world(name_in: String, fixed_id := "", debug_world := false) -> Stri
 			n += 1
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(world_dir(id)))
 	var now := Time.get_unix_time_from_system()
-	_write_json(world_dir(id).path_join("world.json"), {"name": display, "created": now, "played": now, "debug": debug_world})
+	_write_json(world_dir(id).path_join("world.json"), {"name": display, "created": now, "played": now, "debug": debug_world,
+			"difficulty": level if level in DIFFICULTIES else "normal", "permadeath": perma and not debug_world})
 	return id
 
 
@@ -312,8 +369,10 @@ func touch_world() -> void:
 
 
 func list_worlds() -> Array:
-	## Every world, most recently played first: {id, name, played, day, saved}.
-	## `day` is the day you would continue on, or 0 when there is no save yet.
+	## Every world, most recently played first: {id, name, played, day, saved,
+	## debug, difficulty, permadeath, died}. `day` is the day you would
+	## continue on, or 0 when there is no save yet. `died`: the day a
+	## permadeath world ended on (0 while it lives): a record, not loadable.
 	var out := []
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(worlds_dir)):
 		return out
@@ -328,7 +387,8 @@ func list_worlds() -> Array:
 			save = _read_json(camp)
 		out.append({"id": id, "name": str(meta.get("name", id)), "played": float(meta.get("played", 0.0)),
 				"saved": not save.is_empty(), "day": day_of(save) if not save.is_empty() else 0,
-				"debug": bool(meta.get("debug", false))})
+				"debug": bool(meta.get("debug", false)), "difficulty": level_of(meta),
+				"permadeath": bool(meta.get("permadeath", false)), "died": int(meta.get("died", 0))})
 	out.sort_custom(func(a, b): return a.played > b.played)
 	return out
 
@@ -336,7 +396,7 @@ func list_worlds() -> Array:
 func latest_world() -> Dictionary:
 	## The most recently played world that has a save to continue, or {}.
 	for w in list_worlds():
-		if w.saved:
+		if w.saved and w.died == 0:
 			return w
 	return {}
 
@@ -401,7 +461,7 @@ func import_world(text: String) -> Dictionary:
 	while display in taken_names:
 		display = "%s (%d)" % [base, n]
 		n += 1
-	var id := create_world(display, "", bool(meta.get("debug", false)))
+	var id := create_world(display, "", bool(meta.get("debug", false)), level_of(meta), bool(meta.get("permadeath", false)))
 	meta["name"] = display
 	meta["played"] = Time.get_unix_time_from_system()
 	_write_json(world_dir(id).path_join("world.json"), meta)
@@ -503,6 +563,26 @@ func save_game(world_state: Dictionary, suspended := false) -> bool:
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) == OK
 
 
+func world_died() -> int:
+	## The day the current world ended on, if it is a permadeath world whose
+	## player died; 0 otherwise.
+	if world_id == "":
+		return 0
+	return int(_read_json(world_dir(world_id).path_join("world.json")).get("died", 0))
+
+
+func end_world(world_state: Dictionary) -> void:
+	## Permadeath: the player died, so the world is over. Its camp save is
+	## replaced by the world as it was at the moment of death, kept as a
+	## record (exportable, never loaded), and the suspend save goes.
+	save_game(world_state)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(suspend_path()))
+	var path := world_dir(world_id).path_join("world.json")
+	var meta := _read_json(path)
+	meta["died"] = day() + 1
+	_write_json(path, meta)
+
+
 func ease_saves(cause: String) -> bool:
 	## Death by `cause`: this run's camp save (and a suspend save) are
 	## rewritten one step less serious in it. True if one was.
@@ -538,9 +618,12 @@ func take_save() -> Dictionary:
 
 
 func load_game(id := "") -> bool:
-	## Continue a world (by default the current one) from its save.
+	## Continue a world (by default the current one) from its save. Not a
+	## permadeath world that has ended: that is only a record.
 	if id != "":
 		use_world(id)
+	if world_died() > 0:
+		return false
 	var data := take_save()
 	if data.is_empty():
 		return false
@@ -750,6 +833,8 @@ func knows_recipe(r: Dictionary) -> bool:
 	## by one (`known_by`), only once you have made or held that tool or used
 	## a bench with it on the rack.
 	if r.get("needs_endgame", false) and not endgame_known():
+		return false
+	if not Items.level_has(r):
 		return false
 	return (not r.has("rack") or r.rack in tools_known) and (not r.has("known_by") or r.known_by in tools_known)
 

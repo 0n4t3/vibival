@@ -1970,7 +1970,7 @@ func _rebuild_work() -> void:
 				var t := i / 6.0
 				bow.append(Vector3(lerpf(-0.26, 0.26, t), 0.018, -sin(t * PI) * 0.07))
 			b.tube(bow, [0.012, 0.014, 0.015, 0.015, 0.015, 0.014, 0.012], 5, [Assets.WOOD], "wood")
-			var thread: Color = Items.def("string").color
+			var thread: Color = Assets.CORD if recipe.in.has("cordage") else Items.def("string").color
 			if k >= 2:
 				b.cylinder(bow[0], bow[6], 0.003, 0.003, 3, thread, Color(-1, 0, 0), "fiber")
 			elif k == 1:

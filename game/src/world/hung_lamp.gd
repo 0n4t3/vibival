@@ -53,7 +53,7 @@ func _process(_delta: float) -> void:
 	var dt: float = maxf(Game.time - _last, 0.0)
 	_last = Game.time
 	if lit:
-		fuel = maxf(fuel - dt, 0.0)
+		fuel = maxf(fuel - dt / Game.diff("light", 1.0), 0.0)  # Casual: 3x as long
 		if fuel <= 0.0:
 			lit = false
 			_refresh()

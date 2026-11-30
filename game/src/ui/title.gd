@@ -131,11 +131,53 @@ func _open_new_world() -> void:
 	name_edit.max_length = Game.WORLD_NAME_MAX
 	name_edit.select_all_on_focus = true
 	vb.add_child(name_edit)
+	# The level (difficulty.md): fixed once the world is made.
+	var lv := Label.new()
+	lv.text = "Difficulty (can't be changed later)"
+	vb.add_child(lv)
+	var levels := HBoxContainer.new()
+	levels.add_theme_constant_override("separation", 8)
+	vb.add_child(levels)
+	var group := ButtonGroup.new()
+	var about := Label.new()
+	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	about.custom_minimum_size = Vector2(420, 0)
+	about.modulate = Color(1, 1, 1, 0.75)
+	var level := ["normal"]  # captured by the lambdas below
+	for d in Game.DIFFICULTIES:
+		var b := Button.new()
+		b.name = "Level_" + d
+		b.text = Game.DIFFICULTY_NAMES[d]
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(110, 36)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.tooltip_text = Game.DIFFICULTY_TEXT[d]
+		b.button_pressed = d == "normal"
+		b.toggled.connect(func(on: bool):
+			if on:
+				level[0] = d
+				about.text = Game.DIFFICULTY_TEXT[d])
+		levels.add_child(b)
+	about.text = Game.DIFFICULTY_TEXT["normal"]
+	vb.add_child(about)
+	var perma := CheckBox.new()
+	perma.name = "Permadeath"
+	perma.text = "Permadeath"
+	perma.tooltip_text = "Dying ends the world: no waking at your last camp. It stays in the Load world list as a record.\nSave and quit still works while you live. Not for a debug world."
+	vb.add_child(perma)
 	var debug := CheckBox.new()
+	debug.name = "Debug"
 	debug.text = "Debug world"
 	debug.tooltip_text = "Sleep and save at any time, fly (double-tap jump), and F1 opens a panel to set the time,\nstart weather, spawn items and creatures, and switch off damage, needs or hostile animals."
+	# A debug world saves at any time, which would defeat permadeath.
+	debug.toggled.connect(func(on: bool):
+		perma.disabled = on
+		if on:
+			perma.button_pressed = false)
 	vb.add_child(debug)
-	var start := func(tutorial: bool): Game.new_world(name_edit.text, tutorial, debug.button_pressed)
+	var start := func(tutorial: bool): Game.new_world(name_edit.text, tutorial, debug.button_pressed, level[0],
+			perma.button_pressed and not debug.button_pressed)
 	var first := _add("Start in the lab (tutorial)", start.bind(true), vb)
 	_add("Start in the swamp (skip tutorial)", start.bind(false), vb)
 	name_edit.text_submitted.connect(func(_t): start.call(true))
@@ -166,13 +208,19 @@ func _open_load_world() -> void:
 		var info := Label.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var when := Time.get_datetime_string_from_unix_time(int(w.played) + _tz_offset(), true)
-		info.text = "%s%s\n%s  -  last played %s" % [w.name, "  [debug]" if w.get("debug", false) else "",
-				"Day %d" % w.day if w.saved else "No save yet", when.substr(0, 16)]
+		var dead: bool = w.get("died", 0) > 0
+		info.text = "%s%s\n%s  -  last played %s" % [w.name, _tags(w),
+				("Died on day %d" % w.died) if dead else ("Day %d" % w.day if w.saved else "No save yet"), when.substr(0, 16)]
 		info.clip_text = true
 		row.add_child(info)
 		var play := Button.new()
 		play.text = "Load" if w.saved else "Start"
 		play.tooltip_text = "Continue from this world's save." if w.saved else "Nothing saved yet: start this world from the beginning."
+		if dead:
+			# A permadeath world that has ended is a record: export or delete it.
+			play.text = "Ended"
+			play.disabled = true
+			play.tooltip_text = "Permadeath: this world ended when you died. It can be exported or deleted."
 		play.custom_minimum_size = Vector2(80, 40)
 		play.pressed.connect(_play_world.bind(w))
 		row.add_child(play)
@@ -192,7 +240,7 @@ func _open_load_world() -> void:
 		row.add_child(exp)
 		row.add_child(del)
 		if first == null:
-			first = play
+			first = ren if dead else play
 	if first == null:
 		var none := Label.new()
 		none.text = "No worlds yet."
@@ -299,7 +347,22 @@ func _web_upload(done: Callable) -> void:
 	JavaScriptBridge.get_interface("window").vibivalPick(_web_pick)
 
 
+static func _tags(w: Dictionary) -> String:
+	## After a world's name in the list: [debug], its level unless Normal,
+	## and [permadeath] while a permadeath world lives.
+	var t := ""
+	if w.get("debug", false):
+		t += "  [debug]"
+	if w.get("difficulty", "normal") != "normal":
+		t += "  [%s]" % w.difficulty
+	if w.get("permadeath", false) and w.get("died", 0) == 0:
+		t += "  [permadeath]"
+	return t
+
+
 func _play_world(w: Dictionary) -> void:
+	if w.get("died", 0) > 0:
+		return
 	if w.saved:
 		Game.load_game(w.id)
 	else:

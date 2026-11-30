@@ -157,6 +157,10 @@ func _ready() -> void:
 	if only.is_empty() or "worlds" in only:
 		print("== worlds")
 		await test_worlds()
+	if only.is_empty() or "difficulty" in only:
+		print("== difficulty levels and permadeath")
+		await test_difficulty()
+		await test_difficulty_worlds()
 	if only.is_empty() or "stash" in only:
 		print("== stash")
 		await test_stash()
@@ -1244,6 +1248,8 @@ func _fresh_state() -> void:
 	Game.world_seed = 7
 	Game.debug = false
 	Game.cheats = {"damage": true, "needs": true, "hostile": true}
+	Game.difficulty = "normal"
+	Game.permadeath = false
 
 
 func _frames(n: int) -> void:
@@ -5731,6 +5737,397 @@ func test_touch() -> void:
 	await _frames(2)
 
 
+func test_difficulty() -> void:
+	# The table: Normal is the game as it is, and every level knows its name.
+	check(Game.DIFFICULTY.normal.is_empty() and Game.DIFFICULTIES == ["casual", "normal", "scarce"], "Normal changes nothing")
+	for d in Game.DIFFICULTIES:
+		check(Game.DIFFICULTY_NAMES.has(d) and Game.DIFFICULTY_TEXT.has(d), "%s has a name and a line saying what it changes" % d)
+	Game.difficulty = "normal"
+	check(Game.diff("bleed", 1.0) == 1.0 and Game.diff("limbs", true) == true, "Normal reads the defaults")
+
+	# Hunger, thirst and bleeding.
+	var drain := {}
+	var spent := {}
+	for d in Game.DIFFICULTIES:
+		Game.difficulty = d
+		var v := Survival.new()
+		var e0 := v.energy
+		v.tick(60.0, false, false)
+		drain[d] = e0 - v.energy
+		var s := Survival.new()
+		var w0 := s.water
+		s.spend(0.0, 1.0)
+		spent[d] = w0 - s.water
+	check(absf(drain.normal - Survival.ENERGY_DRAIN * 60.0) < 0.01 and absf(drain.scarce - drain.normal) < 0.001,
+			"Normal and Scarce drain alike (%.2f, %.2f)" % [drain.normal, drain.scarce])
+	check(absf(drain.casual - drain.normal * 0.6) < 0.01, "Casual drains energy 40%% slower (%.2f vs %.2f)" % [drain.casual, drain.normal])
+	check(absf(spent.casual - 0.6) < 0.001 and absf(spent.normal - 1.0) < 0.001, "and what actions cost (%.2f vs %.2f)" % [spent.casual, spent.normal])
+	var lost := {}
+	for d in Game.DIFFICULTIES:
+		Game.difficulty = d
+		var v := Survival.new()
+		v.add_wound(0.9, 0.0, "bite")
+		var w: Dictionary = v.wounds[0]
+		check(w.bleed == (2 if d == "casual" else 3) and (w.sev < 0.55) == (d == "casual"),
+				"%s: a hard bite is %s (%.3f)" % [d, "capped below a major bleed" if d == "casual" else "a major bleed", w.sev])
+		w.bleed = 2
+		var b0 := v.blood
+		v.tick(10.0, false, false)
+		lost[d] = b0 - v.blood
+		v.break_limb("leg")
+		check(v.limbs.has("leg") == (d != "casual"), "%s: %s" % [d, "no broken bones" if d == "casual" else "a leg can break"])
+	check(absf(lost.normal - Survival.BLEED_RATE[2] * 10.0) < 0.01 and absf(lost.casual - lost.normal * 0.6) < 0.01,
+			"Casual bleeds 40%% slower (%.2f vs %.2f)" % [lost.casual, lost.normal])
+	Game.difficulty = "casual"
+	var cv := Survival.new()
+	cv.add_wound(1.0, 0.5, "fall")
+	check(Survival.wound_name(cv.wounds[0]) == "Deep wound", "a Mauling on Casual is a deep wound")
+	# Infection: on Casual only a deep wound, and less often.
+	for d in ["normal", "casual"]:
+		Game.difficulty = d
+		var v := Survival.new()
+		var cut := v._new_wound(0.3, 1.0, "t")
+		var deep := v._new_wound(0.5, 1.0, "t")
+		var got_cut := false
+		var got_deep := 0
+		for i in 400:
+			v._tick_infection(cut, 10.0, 1.0)
+			v._tick_infection(deep, 10.0, 1.0)
+			got_cut = got_cut or cut.inf != Survival.INF_NONE
+			if deep.inf != Survival.INF_NONE:
+				got_deep += 1
+				deep.inf = Survival.INF_NONE
+		if d == "normal":
+			check(got_cut and got_deep > 0, "Normal: a dirty cut can go bad")
+		else:
+			check(not got_cut and got_deep > 0, "Casual: a cut never goes bad, a deep wound still can (%d)" % got_deep)
+	var rates := {}
+	for d in ["normal", "casual"]:
+		Game.difficulty = d
+		var v := Survival.new()
+		var deep := v._new_wound(0.5, 1.0, "t")
+		seed(11)
+		var n := 0
+		for i in 4000:
+			v._tick_infection(deep, 1.0, 1.0)
+			if deep.inf != Survival.INF_NONE:
+				n += 1
+				deep.inf = Survival.INF_NONE
+		rates[d] = n
+	check(rates.casual < rates.normal * 0.6, "and infection sets in 60%% less often (%d vs %d)" % [rates.casual, rates.normal])
+	randomize()
+
+	# Light.
+	Game.difficulty = "normal"
+	var torch: float = Items.life("torch_lit")
+	Game.difficulty = "casual"
+	check(torch == 840.0 and Items.life("torch_lit") == 2520.0 and Items.life("raw_meat") == Items.def("raw_meat").decay,
+			"a lit torch burns 3x as long on Casual (%d s), and nothing else lasts longer" % Items.life("torch_lit"))
+	var inv := Inventory.new()
+	inv.add("torch_lit", 1)
+	inv.tick(900.0)
+	check(inv.count("torch_lit") == 1 and inv.count("charred_stick") == 0, "still alight after 15 minutes")
+
+	# The cordage bow drill.
+	for d in Game.DIFFICULTIES:
+		Game.difficulty = d
+		var hand: Array = Items.recipes_for("swamp", ["hand"]).filter(func(r): return r.out == "bow_drill")
+		if d == "casual":
+			check(hand.size() == 1 and hand[0].in == {"stick": 2, "cordage": 1} and not hand[0].has("known_by") and Game.knows_recipe(hand[0]),
+					"Casual: a bow drill from 2 sticks and cordage, by hand, known from the start")
+		else:
+			check(hand.is_empty(), "%s: no cordage bow drill" % d)
+		var bench: Array = Items.recipes_for("swamp", ["bench"]).filter(func(r): return r.out == "bow_drill")
+		check(bench.size() == 1 and bench[0].in.has("string"), "%s: the string bow drill as ever" % d)
+
+	# Farming: crops and planted trees.
+	var plant_days := {}
+	for d in Game.DIFFICULTIES:
+		Game.difficulty = d
+		for fed in [false, true]:
+			var id := "dtest:%s:%s" % [d, fed]
+			Game.plantings[id] = {"x": 0.0, "y": 0.0, "z": 0.0, "dug": 0.0, "item": {"id": "seed", "age": 0.0}, "compost": fed, "buried": 0.0}
+			var t := Game.time
+			Game.time = Plot.FILL_AFTER + 1.0
+			Plot.settle(id)
+			Game.time = t
+			plant_days["%s%s" % [d, " fed" if fed else ""]] = float(Game.plantings[id].get("days", -1.0))
+			Game.plantings.erase(id)
+	check(is_equal_approx(plant_days.normal, 14.0) and is_equal_approx(plant_days["normal fed"], 7.0), "Normal: a crop in 14 days, 7 with compost")
+	check(is_equal_approx(plant_days.casual, 8.4) and is_equal_approx(plant_days["casual fed"], 4.2), "Casual: 8.4, 4.2 with compost (%s)" % plant_days)
+	check(is_equal_approx(plant_days.scarce, 28.0) and is_equal_approx(plant_days["scarce fed"], 14.0), "Scarce: 28, 14 with compost")
+	var basket := Compost.new()
+	Game.difficulty = "casual"
+	var cdays := [basket.days()]
+	basket.slow = 3.0
+	cdays.append(basket.days())
+	Game.difficulty = "scarce"
+	cdays.append(basket.days())
+	basket.free()
+	check(is_equal_approx(cdays[0], Compost.DAYS * 0.6) and is_equal_approx(cdays[1], Compost.DAYS * 1.8) and is_equal_approx(cdays[2], Compost.DAYS * 3.0),
+			"compost 40%% faster on Casual, as on Normal on Scarce (%s)" % [cdays])
+
+	# In the swamp: yields, regrowth, meat, the Eogyrinus, tripping.
+	Game.difficulty = "normal"
+	var w: Node = await _new_swamp()
+	var p: Node = w.player
+	inv = Game.inventory
+	var regrow := {}
+	var yields := {}
+	for d in Game.DIFFICULTIES:
+		Game.difficulty = d
+		for k in ["planted_fern", "tree_fern", "clay_bank", "fern", "seed_fern"]:
+			var h: Node = Harvestable.new().setup(k, "dtest:" + k)  # the same rolls on every level
+			w.add_child(h)
+			h.global_position = p.global_position + Vector3(3.0, 0, 0)
+			await _frames(1)
+			var total := 0
+			for i in 6:
+				inv.clear()
+				h._ready_time = 0.0
+				h.interact(p)
+				total += inv.slots.reduce(func(a, sl): return a + (sl.n if sl != null else 0), 0)
+			yields["%s %s" % [d, k]] = total
+			regrow["%s %s" % [d, k]] = (h._ready_time - Game.time) / Game.DAY_LENGTH
+			if d == "scarce" and k in ["fern", "seed_fern"]:
+				check(h.never_back() and not h.growing() and not h.feed(p) and "won't grow back" in h.prompt(p),
+						"Scarce: a wild %s picked never grows back, and compost doesn't help" % k)
+				inv.clear()
+				for i in int(Harvestable.KINDS[k].dig_hits):
+					h.dig()
+				check(inv.count("fern_root") + inv.count("fern_spores") > 0, "but it can still be dug up to plant")
+			h.queue_free()
+	await _frames(1)
+	check(is_equal_approx(regrow["normal planted_fern"], 5.0) and is_equal_approx(regrow["casual planted_fern"], 3.0) and is_equal_approx(regrow["scarce planted_fern"], 10.0),
+			"a planted fern grows back in 5 days, 3 on Casual, 10 on Scarce (%.1f, %.1f, %.1f)" % [regrow["normal planted_fern"], regrow["casual planted_fern"], regrow["scarce planted_fern"]])
+	check(is_equal_approx(regrow["casual tree_fern"], 3.0) and is_equal_approx(regrow["scarce tree_fern"], 3.0) and regrow["casual fern"] >= 30.0,
+			"wild plants regrow alike on every level, and tree ferns even on Scarce")
+	for k in ["planted_fern", "tree_fern", "clay_bank", "fern", "seed_fern"]:
+		check(yields["casual " + k] == yields["normal " + k] * 2 and yields["scarce " + k] == yields["normal " + k],
+				"Casual: a %s gives twice as much (%d vs %d over six pickings)" % [k, yields["casual " + k], yields["normal " + k]])
+	# A seed fern dug up on Casual: twice the roots.
+	Game.difficulty = "casual"
+	var sf: Node = Harvestable.new().setup("seed_fern", "dtest:sfdig")
+	w.add_child(sf)
+	sf.global_position = p.global_position + Vector3(-3.0, 0, 0)
+	await _frames(1)
+	sf._ready_time = 1e9
+	inv.clear()
+	for i in int(Harvestable.KINDS.seed_fern.dig_hits):
+		sf.dig()
+	check(inv.count("fern_root") == 8, "and twice the roots from a dug-up seed fern (%d)" % inv.count("fern_root"))
+	await _frames(1)
+
+	# Meat: halved, rounded down, on Scarce; small animals unchanged.
+	var want := {"scorpion": 1, "haptodus": 2, "hibbertopterus": 2, "arthropleura": 4, "edaphosaurus": 4, "diadectes": 5,
+			"eogyrinus": 6, "uranocentrodon": 10, "ctenodus": 2, "orthacanthus": 7, "hylonomus": 1, "archaeothyris": 2}
+	for sp in want:
+		Game.difficulty = "scarce"
+		var c: Node = Creature.new().setup(sp, p.global_position + Vector3(0, 0, 40), w)
+		var scarce: int = c.meat_cuts()
+		Game.difficulty = "casual"
+		var casual: int = c.meat_cuts()
+		c.free()
+		check(scarce == want[sp] and casual == Creature.SPECIES[sp].drops.get(Creature.SPECIES[sp].get("meat", "raw_meat"), 1),
+				"%s: %d meat on Scarce (%d elsewhere)" % [sp, scarce, casual])
+	Game.difficulty = "scarce"
+	var dia: Node = _kill(w, "diadectes", p.global_position + Vector3(0, 0, 6))
+	check(dia.cuts_left == 5, "a Diadectes killed on Scarce is cut into 5 pieces (%d)" % dia.cuts_left)
+	dia.queue_free()
+
+	# Eogyrinus on Casual: never drawn by guts, and only on the shore.
+	await _clear_amphibians()
+	Game.difficulty = "casual"
+	var g: Node = w.add_guts(p.global_position + Vector3(4, 0, 0), 1)
+	check(w.draw_to_guts(g, "eogyrinus") == null, "Casual: guts never draw an Eogyrinus")
+	var med: Node = w.draw_to_guts(g, "medium")
+	check(med != null, "but still draw medium animals")
+	if med:
+		med.queue_free()
+	g.queue_free()
+	var shore := 0
+	for i in 30:
+		var spot: Array = w.amphibian_spot("shore", p.global_position)
+		if spot.is_empty():
+			continue
+		shore += 1
+		check(w.water_point(spot[0], 14.0, -0.9).is_finite(), "a shore spawn has the swamp's deep water close by")
+	check(shore > 0, "and there are such spots (%d)" % shore)
+	var before := Game.creatures.filter(func(c): return is_instance_valid(c) and c.species == "eogyrinus").size()
+	w._calm_until = -1.0
+	for i in 600:
+		w._spawn_amphibians()
+	var eogs := Game.creatures.filter(func(c): return is_instance_valid(c) and c.species == "eogyrinus" and not c.dead)
+	check(eogs.all(func(c): return w.water_point(c.global_position, 14.0, -0.9).is_finite()),
+			"every Eogyrinus that turns up on Casual is by the swamp's own water (%d of them, %d before)" % [eogs.size(), before])
+	await _clear_amphibians()
+	Game.difficulty = "normal"
+	g = w.add_guts(p.global_position + Vector3(4, 0, 0), 1)
+	var e: Node = w.draw_to_guts(g, "eogyrinus")
+	check(e != null, "on Normal guts draw an Eogyrinus")
+	if e:
+		e.queue_free()
+	g.queue_free()
+
+	# Light: campfire fuel and a hung lamp's wax last 3x as long on Casual.
+	var burnt := {}
+	for d in ["normal", "casual"]:
+		Game.difficulty = d
+		var f: Node = w._add_fire(p.global_position + Vector3(0, 0, -8), 100.0, true)
+		await _frames(1)
+		var f0: float = f.fuel
+		f._process(30.0)
+		var lamp: Node = load("res://src/world/hung_lamp.gd").new()
+		lamp.fuel = 100.0
+		lamp.lit = true
+		lamp._last = Game.time
+		Game.time += 30.0
+		lamp._process(0.0)
+		Game.time -= 30.0
+		burnt[d] = [f0 - f.fuel, 100.0 - lamp.fuel]
+		lamp.free()
+		Game.fires.erase(f)
+		f.queue_free()
+	var rain: float = 1.8 if w.get("raining") == true else 1.0
+	check(is_equal_approx(burnt.normal[0], 30.0 * rain) and is_equal_approx(burnt.casual[0], 10.0 * rain), "a campfire burns its fuel 3x as slowly on Casual (%s)" % [burnt])
+	check(is_equal_approx(burnt.normal[1], 30.0) and is_equal_approx(burnt.casual[1], 10.0), "and a hung lamp its wax")
+
+	# Tripping over something at your heels.
+	var trips := {}
+	for d in ["normal", "casual"]:
+		Game.difficulty = d
+		p.down = 0.0
+		await _run_for(1.0, func(): return false)
+		var back: Vector3 = p.global_transform.basis.z
+		back.y = 0.0
+		w.spawn_pickup("stone", 1, p.global_position + back.normalized() * Player.TRIP_LOOK)
+		await _frames(3)
+		p.velocity = back.normalized() * 3.0
+		p._check_trip(Vector2(0, 1), false, true)
+		trips[d] = p.down > 0.0
+		for pk in _pickups(w, "stone"):
+			pk.queue_free()
+	check(trips.normal and not trips.casual, "backing over a stone trips you on Normal, never on Casual (%s)" % trips)
+	p.down = 0.0
+	w.queue_free()
+	await _frames(2)
+	Game.difficulty = "normal"
+	inv.clear()
+
+
+func test_difficulty_worlds() -> void:
+	var keep := [Game.worlds_dir, Game.world_id, Game.save_path]
+	Game.worlds_dir = "user://test_worlds_difficulty"
+	for wd in Game.list_worlds():
+		Game.delete_world(wd.id)
+	# Made at a level, fixed in world.json; an old world is Normal.
+	var c := Game.create_world("Easy Marsh", "", false, "casual")
+	var s := Game.create_world("Lean Fen", "", false, "scarce", true)
+	var dbg := Game.create_world("Test Bog", "", true, "scarce", true)
+	var old := Game.create_world("Old Swamp")
+	var meta: Dictionary = Game._read_json(Game.world_dir(old).path_join("world.json"))
+	meta.erase("difficulty")
+	meta.erase("permadeath")
+	Game._write_json(Game.world_dir(old).path_join("world.json"), meta)
+	Game.use_world(c)
+	check(Game.difficulty == "casual" and not Game.permadeath, "a Casual world is Casual")
+	Game.use_world(s)
+	check(Game.difficulty == "scarce" and Game.permadeath, "a Scarce permadeath world is both")
+	Game.use_world(dbg)
+	check(Game.difficulty == "scarce" and not Game.permadeath and Game.debug, "a debug world takes a level, but never permadeath")
+	Game.use_world(old)
+	check(Game.difficulty == "normal" and not Game.permadeath, "a world from before difficulty levels is Normal")
+	# Saved and loaded: the level stays.
+	Game.use_world(s)
+	check(Game.save_game({}), "saved")
+	Game.use_world(old)
+	Game.use_world(s)
+	check(Game.difficulty == "scarce" and Game.permadeath, "and loaded again")
+	var by_id := {}
+	for wd in Game.list_worlds():
+		by_id[wd.id] = wd
+	check(by_id[c].difficulty == "casual" and by_id[s].difficulty == "scarce" and by_id[s].permadeath and by_id[old].difficulty == "normal",
+			"the list knows each world's level")
+	# Exported and imported.
+	var got := Game.import_world(Game.export_world(s))
+	Game.use_world(got.get("id", ""))
+	check(Game.difficulty == "scarce" and Game.permadeath, "an imported world keeps its level and permadeath (%s)" % got)
+	# The Load world list marks them.
+	var title: Control = load("res://src/ui/title.gd").new()
+	add_child(title)
+	await _frames(1)
+	title._open_load_world()
+	var labels: Array = title.find_children("*", "Label", true, false).map(func(lb): return lb.text)
+	check(labels.any(func(t): return t.begins_with("Easy Marsh  [casual]")), "[casual] after its name")
+	check(labels.any(func(t): return t.begins_with("Lean Fen  [scarce]  [permadeath]")), "[scarce] [permadeath] after its name")
+	check(labels.any(func(t): return t.begins_with("Test Bog  [debug]  [scarce]\n")), "a debug world shows its level")
+	check(labels.any(func(t): return t.begins_with("Old Swamp\n")), "a Normal world shows none")
+	title._close_panel()
+	# The New world screen: Casual / Normal / Scarce, Normal by default, and
+	# Permadeath greyed out for a debug world.
+	title._open_new_world()
+	await _frames(1)
+	var lv: Array = ["casual", "normal", "scarce"].map(func(d): return title.find_child("Level_" + d, true, false))
+	var perma: CheckBox = title.find_child("Permadeath", true, false)
+	var debug: CheckBox = title.find_child("Debug", true, false)
+	check(lv.all(func(b): return b is Button) and lv[1].button_pressed and not lv[0].button_pressed and perma != null and not perma.button_pressed,
+			"the New world screen offers the three levels, Normal chosen, and Permadeath off")
+	if perma and debug:
+		perma.button_pressed = true
+		debug.button_pressed = true
+		check(perma.disabled and not perma.button_pressed, "ticking Debug world greys out Permadeath")
+		debug.button_pressed = false
+		check(not perma.disabled, "and unticking it lets it be chosen again")
+		check(lv[0].focus_mode != Control.FOCUS_NONE and perma.focus_mode != Control.FOCUS_NONE, "a gamepad can reach them")
+	title.queue_free()
+	await _frames(1)
+
+	# Permadeath: dying ends the world.
+	var pid := Game.create_world("Last Stand", "", false, "normal", true)
+	Game.use_world(pid)
+	var w: Node = await _new_swamp()
+	Game.use_world(pid)
+	check(Game.permadeath, "playing a permadeath world")
+	check(w.save_now(), "a camp save")
+	Game.time += Game.DAY_LENGTH
+	check(w.save_suspend(), "and save and quit work while you live")
+	w.player.vitals.lose_blood(1000.0)
+	await _frames(2)
+	var rec: Dictionary = Game.list_worlds().filter(func(wd): return wd.id == pid)[0]
+	check(rec.died == Game.day() + 1 and rec.saved, "the world is listed as died on day %d (%s)" % [Game.day() + 1, rec])
+	check(not Game.has_suspend(), "its suspend save is gone")
+	check(w.hud._death != null and not w.hud._death.find_children("*", "Button", true, false).any(func(b): return b.text.begins_with("Wake")),
+			"the death screen offers only the title screen")
+	check(not Game.read_save().is_empty() and Game.day_of(Game.read_save()) == rec.died, "a copy of the world as it was when you died is kept")
+	check(not Game.load_game(pid) and Game.latest_world().get("id", "") != pid, "it can't be loaded or continued")
+	check(Game.export_world(pid) != "", "but can be exported")
+	var imp := Game.import_world(Game.export_world(pid))
+	check(Game.list_worlds().filter(func(wd): return wd.id == imp.get("id", ""))[0].died == rec.died, "an imported dead world is still a record")
+	w.queue_free()
+	await _frames(2)
+	title = load("res://src/ui/title.gd").new()
+	add_child(title)
+	await _frames(1)
+	title._open_load_world()
+	labels = title.find_children("*", "Label", true, false).map(func(lb): return lb.text)
+	check(labels.any(func(t): return t.begins_with("Last Stand\nDied on day %d" % rec.died)), "the list shows \"Died on day %d\" and no [permadeath]" % rec.died)
+	var ended: Array = title.find_children("*", "Button", true, false).filter(func(b): return b.text == "Ended")
+	check(ended.size() == 2 and ended.all(func(b): return b.disabled), "and it has no Load button")
+	title.queue_free()
+	await _frames(1)
+	Game.delete_world(pid)
+	check(not Game.list_worlds().any(func(wd): return wd.id == pid), "but it can be deleted")
+
+	for wd in Game.list_worlds():
+		Game.delete_world(wd.id)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.worlds_dir))
+	Game.worlds_dir = keep[0]
+	Game.world_id = keep[1]
+	Game.save_path = keep[2]
+	Game.difficulty = "normal"
+	Game.permadeath = false
+
+
 func test_worlds() -> void:
 	var keep := [Game.worlds_dir, Game.world_id, Game.save_path, Game.old_save_path]
 	Game.worlds_dir = "user://test_worlds"
@@ -6880,7 +7277,9 @@ func test_spindle() -> void:
 	var bd: Dictionary = Items.recipe_for("bow_drill")
 	check(bd.tier == "bench" and bd.in.get("string", 0) == 1 and not bd.in.has("cordage") and bd.get("known_by", "") == "spindle" and not bd.has("rack"),
 			"a bow drill takes string, is made at a bench, and is taught by the spindle without needing it there")
-	check(Items.RECIPES.filter(func(r): return r.out == "bow_drill").size() == 1, "and can no longer be made by hand")
+	check(Items.recipes_for("swamp", ["hand"]).filter(func(r): return r.out == "bow_drill").is_empty()
+			and Items.RECIPES.filter(func(r): return r.out == "bow_drill" and not r.has("difficulty")).size() == 1,
+			"and can no longer be made by hand (but on Casual, from cordage: test_difficulty)")
 	var sr: Dictionary = Items.recipe_for("string")
 	check(sr.tier == "bench" and sr.rack == "spindle" and sr.get("rack_or_bag", false) and sr.in.has("plant_fiber"), "string is spun from fiber at a bench with a spindle")
 	check(not Game.knows_recipe(bd) and not Game.knows_recipe(sr), "neither is known before the spindle")

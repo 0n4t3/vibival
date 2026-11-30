@@ -422,7 +422,7 @@ func tick(delta: float) -> void:
 		var s = slots[i]
 		if s == null:
 			continue
-		var life: float = Items.def(s.id).get("decay", 0.0)
+		var life: float = Items.life(s.id)
 		if life <= 0.0:
 			continue
 		s.age += delta
@@ -455,7 +455,7 @@ func freshness(i: int) -> float:
 	var s = slots[i]
 	if s == null:
 		return 1.0
-	var life: float = Items.def(s.id).get("decay", 0.0)
+	var life: float = Items.life(s.id)
 	return 1.0 if life <= 0.0 else clampf(1.0 - s.age / life, 0.0, 1.0)
 
 

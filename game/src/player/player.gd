@@ -855,7 +855,9 @@ func _spear_pose(delta: float, bob: float) -> void:
 func _check_trip(input: Vector2, wet: bool, active: bool) -> void:
 	## Backing up into anything (or shoved into it by a hard hit) puts you on
 	## your back: something solid, anything lying on the ground, a steep slope
-	## or a drop.
+	## or a drop. Never on Casual (difficulty.md).
+	if not Game.diff("trip", true):
+		return
 	if down > 0.0 or wet or flying or climbing or riding or grabbed_by or vitals.dead or not vitals_enabled:
 		return  # (vitals_enabled: not in the lab tutorial)
 	if hauling and hauling.haul_mode() != "carry":
@@ -1687,7 +1689,7 @@ func _update_lamp() -> void:
 		if i != inv.selected:
 			inv.replace(i, base, 0.0, data)
 			continue
-		var fuel: float = maxf(float(data.get("fuel", 0.0)) - dt, 0.0)
+		var fuel: float = maxf(float(data.get("fuel", 0.0)) - dt / Game.diff("light", 1.0), 0.0)  # Casual: 3x as long
 		data["fuel"] = fuel
 		s["data"] = data
 		if fuel <= 0.0:
@@ -1973,7 +1975,7 @@ func _process_grabbed(delta: float) -> void:
 	_grab_t += delta
 	var depth := water_depth()
 	var dps: float = c.def.get("grab_dps", GRAB_DPS)
-	vitals.lose_blood(dps * (1.5 if depth > 1.0 else 1.0) * delta)
+	vitals.lose_blood(dps * (1.5 if depth > 1.0 else 1.0) * Game.diff("bleed", 1.0) * delta)  # Casual: 40% slower
 	hurt_flash.emit(dps * delta * 0.4)
 	if vitals.dead:
 		return

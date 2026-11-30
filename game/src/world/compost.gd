@@ -77,7 +77,7 @@ func is_done() -> bool:
 
 
 func days() -> float:
-	return DAYS * slow
+	return DAYS * slow * float(Game.diff("compost", 1.0))  # Casual: 40% faster
 
 
 func _refresh() -> void:
@@ -104,7 +104,7 @@ func prompt(_player: Node) -> String:
 	if w > 0:
 		var note := ""
 		if WOODY.get(id, 1.0) > slow:
-			note = ", slows it to %d days" % roundi(DAYS * WOODY[id])
+			note = ", slows it to %d days" % roundi(DAYS * WOODY[id] * float(Game.diff("compost", 1.0)))
 		return "Put the %s in the compost [E]   (+%d: %d / %d%s)" % [Items.item_name(id), w, mini(level + w, FULL), FULL, note]
 	if level == 0 and id == "":
 		return "Pick up the compost basket [E]"

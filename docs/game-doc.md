@@ -64,7 +64,7 @@ Paths are relative to `game/` unless they start with `tools/` or `docs/`.
 | `src/world/guts.gd` | A guts pile: saved, lasts a day, draws scavengers |
 | `src/world/stump.gd` | A felled tree's stump: regrows into the tree, hacked out with an axe (the stone mattock slowly); a lightning-struck one burns, glows, stays charred; a planted young tree; shoots |
 | `src/world/plot.gd` | Farming: a hole dug with a shovel or the stone mattock and a young seed fern growing in it |
-| `src/world/compost.gd` | A compost basket: filled to 20, composts for 5–15 days, gives compost; meat draws pests |
+| `src/world/compost.gd` | A compost basket: filled to 20, composts for 5–15 days (3–9 on Casual), gives compost; meat draws pests |
 | `src/world/trap.gd` | A fish trap (carried, set in water) or a snare (set on land): baited, catches while you sleep, holds a live medium animal |
 | `src/world/intro.gd` | The arrival: the lightning strike and a white flash, lying on your back, the dragonfly flyover, getting up |
 | `src/world/felled_tree.gd` | A felled trunk lying in one piece: falls, rots, is cut into logs |
@@ -2156,6 +2156,57 @@ copper hammer and its head use the `hammer` / `hammer_head` shapes
   keeps it from killing you or draining blood. Infections come on a fresh
   non-bleeding wound at that stage. Heal is `vitals.cure_all()`. The dev
   `--condition=id,...` flag gives them at start.
+
+## Difficulty (`Game.DIFFICULTY`, design in `difficulty.md`)
+
+- **Levels**: `Game.difficulty` is "casual", "normal" or "scarce", and
+  `Game.permadeath` a bool. `Game.create_world(name, id, debug_world, level,
+  perma)` writes `"difficulty"` and `"permadeath"` to world.json (permadeath
+  never for a debug world); `use_world` reads them with `Game.level_of(meta)`,
+  so a world from before levels (or with an unknown one) is Normal. Nothing
+  changes them afterwards. `export_world`/`import_world` carry world.json
+  as it is, so both survive. The dev world takes `--difficulty=` and
+  `--permadeath`.
+- **The table**: `Game.DIFFICULTY[level]` holds only what differs from
+  Normal (Normal is empty), and `Game.diff(key, default)` returns the
+  current world's value or the Normal default. Normal is the balance
+  target: never move a Normal number for a level's sake.
+
+  | Key | Casual | Scarce | Read in |
+  |---|---|---|---|
+  | `needs` | 0.6 | | `Survival.tick` (energy and water drain, sprint/swim/wade costs) and `Survival.spend` (work steps, swings, jumps) |
+  | `bleed` | 0.6 | | `Survival._tick_wounds` (all blood lost from wounds, pressed or held) and `player._process_grabbed` (`grab_dps`) |
+  | `limbs` | false | | `Survival.break_limb` returns at once (hits and falls); debug conditions set `limbs` directly |
+  | `infect`, `infect_min` | 0.4, 0.35 | | `Survival._tick_infection`: `INFECT_RATE` × 0.4, none on a wound with `sev` under 0.35 |
+  | `wound_cap` | 0.549 | | `Survival.add_wound` caps `severity` below `bleed_for`'s major (0.55); debug conditions bypass it |
+  | `trip` | false | | `player._check_trip` returns at once |
+  | `grow` | 0.6 | 2.0 | `plot.settle` (`rec.days`, so crops and planted trees), `Harvestable.grow_mult` (`regrow` and `fed_regrow` of kinds with `fed_regrow`, the planted ones) |
+  | `compost` | 0.6 | | `compost.days()` and the "slows it to" prompts (`compost.gd`, `wood_log.gd`): 3, 6 or 9 days |
+  | `yield` | 2.0 | | `Harvestable.yield_mult`: `interact` and `dig` (not `copper_outcrop`) |
+  | `wild_regrow` | | false | `Harvestable.interact`: a picked `fern` or `seed_fern` (`WILD_ONCE`) gets `_ready_time` `NEVER` (1e12, saved in `Game.harvested`); `never_back()` is then true, `growing()` false (no compost), and the prompt says digging it up and planting it would grow one |
+  | `meat` | | 0.5 | `creature.meat_cuts()`: `drops.raw_meat` (or its `meat`) of `size` medium and large, floored, at least 1; used for `cuts_left` and the skinned body's shrink |
+  | `eog_inland` | false | | `swamp._spawn_amphibians` rolls "shore" (70%) or "water" instead of bank/water/inland; `amphibian_spot("shore")` is "bank" with ground below -0.9 within 14 m |
+  | `eog_drawn` | false | | `swamp.draw_to_guts(pile, "eogyrinus")` returns null |
+  | `light` | 3.0 | | `Items.life("torch_lit")` (the decay `Inventory.tick`, `freshness` and `pickup.gd` use), `hung_lamp._process` and `player._update_lamp` (fuel burns at 1/3), `campfire._process` (fuel used at 1/3 while `burn_t` counts real seconds) |
+  | `bow_drill_cordage` | true | | the recipe with `"difficulty": "bow_drill_cordage"` (2 sticks + 1 cordage, hand tier, no `known_by`) is in `Items.recipes_for` and `Game.knows_recipe` only where `Items.level_has(r)` |
+
+- **Permadeath**: `swamp._on_player_died` with `Game.permadeath` calls
+  `Game.end_world(_world_state())`, which writes the moment of death over
+  the camp save, deletes the suspend save and puts `"died"` (the day) in
+  world.json; the death screen gets no "Wake at last camp" and no save is
+  eased. `list_worlds` gives `difficulty`, `permadeath` and `died`;
+  `latest_world` skips dead worlds and `load_game` refuses one
+  (`Game.world_died()`). On Load world (`title._tags`) a world shows
+  `[debug]`, `[casual]`/`[scarce]` and, while it lives, `[permadeath]`; a
+  dead one says "Died on day N" and its play button is a disabled "Ended"
+  (Rename, Export and Delete still work).
+- **New world screen** (`title._open_new_world`): three toggle buttons in a
+  ButtonGroup (`Level_casual` etc., Normal pressed) with the level's
+  `Game.DIFFICULTY_TEXT` below, then the `Permadeath` and `Debug` checkboxes;
+  ticking Debug unticks and disables Permadeath. The debug panel shows the
+  level as a label, not a control.
+- **Tests**: the `difficulty` group (`test_difficulty`,
+  `test_difficulty_worlds`).
 
 ## UI
 
