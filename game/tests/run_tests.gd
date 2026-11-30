@@ -11186,6 +11186,12 @@ func test_combat() -> void:
 	inv.clear()
 	_hold("spear")
 	check(p.spear_held(), "a spear in hand")
+	# A charged thrust only lunges from solid ground: let the player land first.
+	for i in 120:
+		if p.is_on_floor():
+			break
+		await get_tree().physics_frame
+	check(p.is_on_floor(), "standing on the ground")
 	var di: Node = _beast(w, "diadectes", _ahead(p, 2.6))
 	await _frames(1)
 	di.hp = 1e6

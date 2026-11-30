@@ -33,6 +33,11 @@
     <category>AdventureGame</category>
   </categories>
   <releases>
+    <release version="0.2.4.1" date="2026-11-30">
+      <description>
+        <p>Difficulty levels for new worlds (Casual, Normal and Scarce) and optional permadeath. Worlds can be renamed. Fixes to how animals find their way, and other bug fixes.</p>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-11-27">
       <description>
         <p>Spear combat: quick and charged thrusts, blocking, staggering animals, tripping, and sneaking up on grazing animals. End-game woodworking with saws and nails: barrels, a storage crate, a handcart, a wall tool rack, a table and chair, a bed to rest in for as long as you choose, copper and iron lanterns, a framed pack, a pocket whetstone, a fire striker, a suture kit, bigger hardwood logs, and three new houses: a hardwood house, a dock house and an outpost. Settings show the game's version and links to its source.</p>
