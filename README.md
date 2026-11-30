@@ -25,10 +25,9 @@ As time goes on you’ll be able to do a bit more. Make a mattok to start replan
 * Fishing and traps
 * A pre-fab softwood structure
 * Composting, which greatly speeds up farming
+* A bedroll, which allows saving at any time
 
-**3: End game** Build yourself a raft, and go sailing to find island copper deposits. Copper unlocks axes (can cut hardwood), and allows cold working of meteoric iron. Metal also unlocks tools like shovels (better at digging then the mattock) and saws (better at cutting wood than axes or mattocks). There's also some additional end game content planned, such as:
-* more and larger structures
-* more building materials
+**3: End game** Build yourself a raft, go sailing to find island copper deposits, then using your copper tools work meteoric iron. Metal tools hit harder, can do more (e.g. cutting hardwood), have more specialization (e.g. axes & shovels instead of a mattock), and can be maintained instead of breaking like stone tools. Metal tools also unlock more advanced woodworking, such a as larger structures, better containers, and a real bed with resting at any time.
 
 
 ---
@@ -41,5 +40,5 @@ Finally, there's some misc changes I plan on as long as tokens remain cheap, inc
 * ~~Boats~~ ✔
 * Multiplayer ?
 * ~~More animal variety~~
-* Difficulty Modes
+* ~~Difficulty Modes~~ ✔
 * Variable water levels ?
