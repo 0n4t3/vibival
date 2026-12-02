@@ -273,9 +273,10 @@ func start_work() -> void:
 	if carcass and carcass._eater():
 		Game.notify("The %s is eating it." % carcass._eater().def.name)
 		return
-	# Looking at the water with a washing pan: wash copper there, kneeling
+	# Looking at the water, or standing in it, with a washing pan: wash copper there, kneeling
 	# at the edge (metals.md).
-	var washing: bool = carcass == null and bool(player.get("focus_water")) and Game.inventory.count("washing_pan") > 0
+	var washing: bool = carcass == null and Game.inventory.count("washing_pan") > 0 \
+			and (bool(player.get("focus_water")) or floor_height(at) < water_level() - 0.1)
 	if washing:
 		at = player.global_position + fwd * 0.35
 	var why := work_blocker(at, carcass != null or washing)

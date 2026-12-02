@@ -2112,10 +2112,10 @@ static func mould_hollow(kind: String) -> Array:
 			out.append([Vector2(-0.05, -0.016), Vector2(0.07, -0.016), Vector2(0.105, 0.004), Vector2(0.06, 0.022), Vector2(-0.05, 0.022)])
 			out.append([Vector2(-0.105, -0.006), Vector2(-0.05, -0.006), Vector2(-0.05, 0.012), Vector2(-0.105, 0.012)])
 		"nail":
-			# Six slim nails side by side.
-			for i in 6:
-				var x := -0.075 + i * 0.03
-				out.append([Vector2(x - 0.006, -0.055), Vector2(x + 0.006, -0.055), Vector2(x + 0.003, 0.06), Vector2(x - 0.003, 0.06)])
+			# Fifteen slim nails side by side.
+			for i in 15:
+				var x := -0.084 + i * 0.012
+				out.append([Vector2(x - 0.0035, -0.055), Vector2(x + 0.0035, -0.055), Vector2(x + 0.0015, 0.06), Vector2(x - 0.0015, 0.06)])
 		"spear":
 			# A leaf-shaped head on its socket.
 			out.append([Vector2(-0.035, 0), Vector2(-0.005, -0.032), Vector2(0.045, -0.026), Vector2(0.11, 0), Vector2(0.045, 0.026), Vector2(-0.005, 0.032)])

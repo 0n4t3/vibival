@@ -50,7 +50,8 @@ meat, but is far easier to spot when basking on the bank.
 
 - **Basking**: by day several lie out on the banks. If you come within about
   30 m, a basking one creeps toward you, low and slow, until you are in
-  reach. It won't follow you far from the water.
+  reach. It won't follow you far from the water. On a raft, see
+  [Bites](boats-and-metals.md#rafts).
 - **Buried**: many more lie buried in the mud under the shallows, day and
   night, out of sight. The only sign is a small, faint ring of ripples every
   few seconds where it breathes.

@@ -28,7 +28,7 @@ const POST := Vector3(0, 0, -0.25)
 const PILES := [Vector3(-0.75, 0, -3.5), Vector3(0.75, 0, -3.5), Vector3(-0.75, 0, -7.6), Vector3(0.75, 0, -7.6)]
 const BERTH := Vector3(2.25, -DECK_H, -7.0)   # where a raft is built, and lies tied up
 const MOORING := Vector3(0.78, 0, -8.6)
-const SHALLOW := 0.2           # the far end needs at least this much water (rafts ride high: Raft.DRAFT)
+const SHALLOW := 0.2           # the far end and the berth need at least this much water
 const DEEP := 4.0              # and no more than this, for the piles to reach the bottom
 
 const PARTS := [

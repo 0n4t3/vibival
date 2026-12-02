@@ -1271,7 +1271,17 @@ matches the stride to the speed, from the hip height, up to `LEG_RATE_MAX`.
 **Hit from a raft** (`_flee_rider`): a hunter or defensive animal that is
 angry (`_anger`) while the player rides a raft, so it can't reach them, runs
 off (state "flee") until it is `HURT_CLEAR` (30 m) away or calms down.
-Snared animals don't.
+Snared animals don't. A lurker or ambusher hit by a rider calls `dive_from`
+(state "flee_under"): it drops any meal and swims under water to `_dive_spot` (deep
+water 12–26 m off, as straight away as there is), where it settles
+(`_settle_here`). One roaming on land with no deep water near runs inland.
+
+**Basking by a raft** (state "feint"): a basking Uranocentrodon stalks a rider
+(`_raft_quarry`) within `STALK_RANGE`, and within `strike` + 1 m makes for the
+raft and sinks. Once under, if `raft.can_be_bitten()` (so not within
+`BITE_GAP`), it has `FEINT_BITE` (50%) to `warn_bite` the nearest corner as
+`bite_from`, and is then the one that bites; otherwise it dives away. Too
+close while still on the bank, it just dives.
 
 A basking Uranocentrodon stalks the player from `STALK_RANGE` (30 m) while
 the player is on low ground, but only moves while it stays within
@@ -1800,7 +1810,7 @@ out along −Z; the slipway and berth are on +X at the far end. `LEN` 9 m,
   (0, ±0.2, ±0.4 rad) until `dock_blocker` passes: land from −0.4 to +1.2 m
   round the water line at the land end, the far end between `SHALLOW`
   (0.2 m) and `DEEP` (4 m) of water, and the berth at least
-  `Raft.DRAFT` + 0.1 deep. Right-click marks out the site.
+  `SHALLOW` deep. Right-click marks out the site.
 - **Parts** (`PARTS`): `post` and `pile_0..3` (a Calamites log each,
   carried, and a river stone; the piles while standing in the water, 5 steps
   each), `spikes` (16 sticks, 8 cordage, a cut tool, 8), `stringers` (4
@@ -1834,11 +1844,20 @@ Local space: y = 0 is `RIDE` (0.1 m) above the waterline, the bow −Z.
   cordage, 2), `launch` (3). Built at the dock's `BERTH`.
 - **Riding**: E boards. With a `pole`-tagged item held, the move keys set
   `push`: `SPEED` 3 m/s, `ACCEL` 2, `DRAG` 0.5, `TURN` 0.9, `WIND_PUSH`
-  0.035. It grounds where the water is shallower than `draft()` =
-  `DRAFT` (0.1) + load / 2500. Stepping off within `TIE_REACH` (7 m) of a
+  0.035. It floats on any water: only a move that would put its middle on dry
+  land (`depth_at` <= 0) stops it (`grounded`), whatever its load. Stepping off within `TIE_REACH` (7 m) of a
   finished dock's berth ties it up there. It can't pass under a dock
   (`_hits_dock`: a move that would put a corner inside `dock.covers` is
   refused and it bounces back a little).
+- **Dragging** (the haul API, mode "pull", like the handcart): C
+  (`craft_interact`), or E once `beached()`, takes hold of it. `haul_follow`
+  trails it `HITCH` (1.9 m) behind you; `_can_drag` refuses rises over `STEEP`
+  (1.2), docks and houses. It unties, and you let go when hit or in water
+  over `WADE` (1.25 m). `haul_speed` is 0.6 to 0.35 by load on land, at least
+  0.7 afloat. `_settle` puts it on the water or the ground (whichever is
+  higher, at its middle and four sides) and leans it with the slope. Beached, it doesn't
+  drift, can't be boarded, and takes on only what is up on its deck; while
+  dragged it takes on nothing. Its tilt is saved.
 - **Poling animation** (`player._pole_pose`): while poling, `player.poling`
   is set and `pole_phase` runs at `POLE_RATE`; the pole is drawn `POLE_DRAW`
   (2.5x) longer, gripped at its top, planted ahead and pushed back, then
@@ -1892,7 +1911,7 @@ copper hammer and its head use the `hammer` / `hammer_head` shapes
 ### Copper
 
 - **Clamp** (`charcoal_clamp`, `build` "clamp": 10 firewood, 4 clay, a `dig`
-  tool): lit with an ember or a lit torch, it burns `BURN` (1440 s), then a
+  tool): lit with an ember, a lit torch, a fire striker or a carried bow drill, it burns `BURN` (1440 s), then a
   mattock opens it for 8–12 charcoal (early: some charred sticks; unlit: the
   firewood back). Saved as `"clamps"`.
 - **Furnace** (`furnace`, `build` "furnace": the 8-stone ring, a `dig`
@@ -1906,7 +1925,8 @@ copper hammer and its head use the `hammer` / `hammer_head` shapes
 - **Recipes** (`at`: "furnace", "anvil", "water", "meteorite"):
   `work_spot.station_options` lists what can be made at the station you
   kneel at. `anvil_steps` overrides the steps at an anvil; `at` "water" is a
-  washing pan knelt at the water. Moulds (`mould_*`, `uses` 5) are `wear`
+  washing pan knelt with water within reach (`work_spot.at_water`: looking at
+  it, or any within `WATER_REACH` 1.6 m, so also on a raft or by a tree). Moulds (`mould_*`, `uses` 5) are `wear`
   tools of `cast` recipes. `whetstone: true` recipes need the anvil's seated
   whetstone. Moulds have shape `mould`: a clay slab (`Assets.mould`) with a
   hollow of its own per kind (`Assets.mould_hollow`: axe, knife, spear,

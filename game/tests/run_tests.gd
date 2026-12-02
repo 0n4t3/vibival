@@ -217,6 +217,7 @@ func _ready() -> void:
 	if only.is_empty() or "boats" in only:
 		print("== boats")
 		await test_boats()
+		await test_raft_predators()
 	if only.is_empty() or "metals" in only:
 		print("== metals")
 		test_tool_wear()
@@ -9063,6 +9064,172 @@ func test_prey_dressing() -> void:
 
 # --- Boats and metals (boats.md, metals.md) -------------------------------------------
 
+func test_raft_predators() -> void:
+	## Round a raft: a basking Uranocentrodon creeps up, dives at striking
+	## distance and sometimes bites a corner; hit from a raft, the big water
+	## predators swim off.
+	var w: Node = await _new_swamp()
+	var p: Node = w.player
+	for c in Game.creatures.duplicate():
+		c.queue_free()
+	await _frames(2)
+	Game.time = floorf(Game.time / 1440.0) * 1440.0 + 720.0
+	check(not Game.is_night(), "it is day")
+	# A bank with deep water out from it.
+	var bank := Vector3.INF
+	var out := Vector3.ZERO
+	var home: Vector3 = p.global_position
+	for k in 12000:
+		var a := TAU * k * 0.618
+		var q := home + Vector3(cos(a), 0, sin(a)) * (5.0 + k * 0.03)
+		q.y = w.ground_height(q.x, q.z)
+		if q.y < -0.2 or q.y > 0.2 or Game.safe(q):
+			continue
+		for j in 8:
+			var dir := Vector3(cos(TAU * j / 8.0), 0, sin(TAU * j / 8.0))
+			var ok := true
+			for m in range(3, 41):
+				var e: Vector3 = q + dir * m
+				ok = ok and w.ground_height(e.x, e.z) < (-0.3 if m < 7 else -1.1) and Game.dock_keeps_out(e) == null
+			if ok:
+				bank = q
+				out = dir
+				break
+		if bank.is_finite():
+			break
+	check(bank.is_finite(), "there is a bank by deep water")
+	if not bank.is_finite():
+		w.queue_free()
+		return
+	var sea: Vector3 = bank + out * 24.0
+	var r: Node = w.add_raft(Vector3(sea.x, w.water_level(), sea.z), 0.0)
+	for part in Raft.PARTS:
+		r.built[part.id] = {}
+	r.tied = false
+	r.next_bite = 0.99   # no bites of its own, and no feint ends in one
+	r.bite_cd = 0.0
+	w.wind = Vector3.ZERO
+	await _frames(2)
+	r.board(p)
+	check(p.riding == r and r.can_be_bitten(), "out on the raft, over deep water")
+	var put := func(at: Vector3) -> void:
+		r.global_position = Vector3(at.x, r.global_position.y, at.z)
+		r.vel = Vector3.ZERO
+		p.global_position = r.stand_global()
+	var sim := func(c: Node, secs: float, until: Callable) -> void:
+		for k in int(secs / 0.05):
+			if until.call():
+				return
+			w.wind = Vector3.ZERO
+			c._behave(0.05)
+			r._roll_t = 0.0
+			r._update_bite(0.05)
+	var basker := func() -> Node:
+		var c: Node = w.spawn_amphibian("uranocentrodon", "bask", bank, bank + out * 9.0, "")
+		c.set_process(false)
+		return c
+	r.set_process(false)
+	r.set_physics_process(false)
+	# From a way off it creeps toward the raft.
+	var u: Node = basker.call()
+	var d0: float = u.global_position.distance_to(p.global_position)
+	sim.call(u, 5.0, func(): return false)
+	var d1: float = u.global_position.distance_to(p.global_position)
+	check(u.state == "stalk" and d1 < d0 - 1.0, "a basking one creeps toward a raft (%s, %.1f -> %.1f m)" % [u.state, d0, d1])
+	# At striking distance it makes for it, then dives.
+	put.call(u.global_position + out * 6.4)
+	u._behave(0.05)
+	check(u.state == "feint" and not u.submerged, "at striking distance it makes for the raft (%s)" % u.state)
+	var t0: float = u.global_position.distance_to(p.global_position)
+	var nearest := INF
+	for k in 80:
+		if u.submerged:
+			break
+		u._behave(0.05)
+		nearest = minf(nearest, u.global_position.distance_to(p.global_position))
+	check(u.submerged and nearest < t0, "nearer, and under (%.1f -> %.1f m)" % [t0, nearest])
+	check(nearest > 5.0, "before it can be hit (%.1f m)" % nearest)
+	sim.call(u, 15.0, func(): return u.state == "hide")
+	check(u.state == "hide" and r.bite_corner < 0 and u.mode == "hide", "it swims off and buries itself, the raft unbitten (%s)" % u.state)
+	check(u.global_position.distance_to(p.global_position) > 8.0, "well away (%.1f m)" % u.global_position.distance_to(p.global_position))
+	u.queue_free()
+	await _frames(1)
+	# Lying where the raft comes right up to the bank, it gets away too.
+	u = basker.call()
+	put.call(bank + out * 4.0)
+	sim.call(u, 15.0, func(): return u.state == "hide")
+	check(u.state == "hide" and r.bite_corner < 0, "poled right up to, it makes off too (%s)" % u.state)
+	u.queue_free()
+	await _frames(1)
+	# Now and then it bites the corner.
+	u = basker.call()
+	u.global_position += out * 4.0
+	put.call(u.global_position + out * 6.4)
+	r.bite_cd = 0.0
+	r.next_bite = 0.1
+	sim.call(u, 4.0, func(): return r.bite_corner >= 0)
+	check(r.bite_corner >= 0 and r.bite_from == u and r.biter == null, "at times it comes up under a corner (%s)" % u.state)
+	sim.call(u, 4.0, func(): return r.biter != null)
+	check(r.biter == u and u.state == "raft_bite" and u._body.visible, "and the same one takes the corner in its jaws (%s)" % u.state)
+	# Struck, it lets go and swims off.
+	u.take_damage(5.0, p)
+	check(r.biter == null and r.bite_cd > 0.0 and u.state == "flee_under", "struck, it lets go and makes off (%s)" % u.state)
+	sim.call(u, 15.0, func(): return u.state == "hide")
+	check(u.state == "hide" and u.global_position.distance_to(p.global_position) > 8.0, "to bury itself well off (%s, %.1f m)" % [u.state, u.global_position.distance_to(p.global_position)])
+	u.queue_free()
+	await _frames(1)
+	# Within the cooldown it never bites.
+	u = basker.call()
+	u.global_position += out * 4.0
+	put.call(u.global_position + out * 6.4)
+	r.bite_cd = 15.0
+	r.next_bite = 0.1
+	sim.call(u, 8.0, func(): return u.state == "flee_under" or r.bite_corner >= 0)
+	check(r.bite_corner < 0 and u.state == "flee_under", "bitten not long ago, it is only a feint (%s)" % u.state)
+	u.queue_free()
+	await _frames(1)
+	# Stepping off calls a coming bite off.
+	u = basker.call()
+	u.global_position += out * 4.0
+	put.call(u.global_position + out * 6.4)
+	r.bite_cd = 0.0
+	r.next_bite = 0.1
+	sim.call(u, 4.0, func(): return r.bite_corner >= 0)
+	r.rider = null
+	p.riding = null
+	sim.call(u, 0.3, func(): return false)
+	check(r.bite_corner < 0 and r.bite_from == null and u.state != "feint", "with nobody aboard any more it is called off (%s)" % u.state)
+	u.queue_free()
+	await _frames(1)
+	r.board(p)
+	r.next_bite = 0.99
+	put.call(bank + out * 20.0)
+	# Hit from the raft, each swims off; hit from land, they fight as ever.
+	for row in [["uranocentrodon", "hide"], ["uranocentrodon", "bask"], ["eogyrinus", "lurk"]]:
+		var c: Node = w.spawn_amphibian(row[0], row[1], bank + out * 14.0, bank + out * 14.0, "")
+		c.set_process(false)
+		c.take_damage(5.0, p)
+		check(c.state == "flee_under", "hit from a raft, a %s (%s) makes off (%s)" % [row[0], row[1], c.state])
+		sim.call(c, 15.0, func(): return c.state in ["hide", "lurk"])
+		var far: float = c.global_position.distance_to(p.global_position)
+		check(c.state in ["hide", "lurk"] and far > 8.0, "and settles well off (%s, %.1f m)" % [c.state, far])
+		c.queue_free()
+		await _frames(1)
+	r.rider = null
+	p.riding = null
+	var e2: Node = w.spawn_amphibian("eogyrinus", "lurk", bank + out * 14.0, bank + out * 14.0, "")
+	e2.set_process(false)
+	e2.stagger_guard = true
+	e2.take_damage(5.0, p)
+	check(e2.state == "charge", "hit by someone not on a raft, it still charges (%s)" % e2.state)
+	var u2: Node = w.spawn_amphibian("uranocentrodon", "hide", bank + out * 14.0, bank + out * 14.0, "")
+	u2.set_process(false)
+	u2.take_damage(5.0, p)
+	check(u2.state == "strike", "and a Uranocentrodon still strikes (%s)" % u2.state)
+	w.queue_free()
+	await _frames(2)
+
+
 func test_boats() -> void:
 	## A dock built out from the bank keeps the water round it safe, and marks
 	## out a raft at its berth; both are saved.
@@ -9297,7 +9464,7 @@ func test_boats() -> void:
 		for k in 3:
 			await get_tree().physics_frame
 		check(r.complete(), "the raft is built")
-		check(r.global_position.y > w.water_level() + 0.05 and r.draft() < 0.2, "it rides high in the water")
+		check(r.global_position.y > w.water_level() + 0.05, "it rides high in the water")
 		# It can't be poled in under the dock: it bumps off the piles.
 		var under: Vector3 = d.to_global(Vector3(0, 0, -5.0))
 		check(r._hits_dock(Vector3(under.x, r.global_position.y, under.z)) and not r._hits_dock(r.global_position),
@@ -9373,6 +9540,128 @@ func test_boats() -> void:
 		r.global_position = was_at
 		r.vel = Vector3.ZERO
 		r.tied = true
+		# Any water floats it, however shallow and however loaded; land doesn't.
+		var shore := Vector3.INF
+		var up := Vector3.ZERO
+		for k in 4000:
+			var sa := TAU * k * 0.618
+			var sq: Vector3 = d.global_position + Vector3(cos(sa), 0, sin(sa)) * (16.0 + k * 0.03)
+			if absf(w.ground_height(sq.x, sq.z) - w.water_level()) > 0.06:
+				continue
+			var gx: float = w.ground_height(sq.x + 1.0, sq.z) - w.ground_height(sq.x - 1.0, sq.z)
+			var gz: float = w.ground_height(sq.x, sq.z + 1.0) - w.ground_height(sq.x, sq.z - 1.0)
+			if Vector2(gx, gz).length() < 0.02:
+				continue
+			var sd := Vector3(gx, 0, gz).normalized()
+			var ok := true
+			for m in range(1, 9):
+				var hi: Vector3 = sq + sd * m
+				var lo: Vector3 = sq - sd * m
+				ok = ok and w.ground_height(hi.x, hi.z) > w.water_level() + 0.02 and (m > 3 or w.ground_height(lo.x, lo.z) < w.water_level() - 0.02)
+				ok = ok and w.player.water_level() - w.ground_height(lo.x, lo.z) < 1.0
+			if ok:
+				shore = sq
+				up = sd
+				break
+		check(shore.is_finite(), "there is a shore to run the raft up on")
+		if shore.is_finite():
+			p.global_position = shore + up * 6.0
+			p.global_position.y = w.ground_height(p.global_position.x, p.global_position.z) + 0.05
+			r.tied = false
+			r._yaw = atan2(-up.x, -up.z)
+			r.global_position = shore - up * 2.5
+			var heavy: Node = w.add_heavy_stone("meteorite", r.to_global(Vector3(0, 0.3, 0)), 0.7, 300.0)
+			r.stow(heavy)
+			await _run_for(0.2, func(): return false)
+			var least := INF
+			var until: int = Time.get_ticks_msec() + 9000
+			while not r.grounded and Time.get_ticks_msec() < until:
+				r.vel = up * 1.5
+				await get_tree().physics_frame
+				least = minf(least, r.depth_at(r.global_position))
+			check(r.grounded and least > 0.0 and least < 0.05, "loaded with 300 kg it floats right in to the water's edge (%.3f m deep)" % least)
+			r.vel = -up * 1.5
+			for k in 20:
+				r.vel = -up * 1.5
+				await get_tree().physics_frame
+			check(not r.grounded and r.depth_at(r.global_position) > least, "and poled back it comes off the land again")
+			check(r.bite_chance() == 0.0 or r.rider != null, "with no one aboard nothing bites it")
+			# Dragged up over land, with what is on it, at the pace of its load.
+			p.global_position = r.global_position + up * 2.0
+			p.global_position.y = w.ground_height(p.global_position.x, p.global_position.z) + 0.05
+			check(r.wants_craft() and "[C]" in r.prompt(p), "afloat, C drags it (%s)" % r.prompt(p))
+			r.craft_interact(p)
+			check(p.hauling == r and r.hauled_by == p and not r.can_tear_down(), "you take hold of it")
+			var litter: Node = w._add_stash(shore + up * 3.5 + Vector3(0, 0.0, 0))
+			var walk := func(dir: Vector3, meters: float) -> void:
+				for k in int(meters / 0.05):
+					if p.hauling != r:
+						return
+					p.global_position += dir * 0.05
+					p.global_position.y = w.ground_height(p.global_position.x, p.global_position.z) + 0.02
+					await get_tree().physics_frame
+			await walk.call(up, 6.0)
+			var gr: float = w.ground_height(r.global_position.x, r.global_position.z)
+			check(r.beached() and absf(r.global_position.y - gr) < 0.6 and r.global_position.y > gr,
+					"it is dragged up onto the land and lies on it (%.2f over the ground, %.2f m up)" % [r.global_position.y - gr, gr])
+			check(r.cargo == heavy and heavy.global_position.distance_to(r.to_global(Raft.CARGO_AT)) < 0.05, "with its cargo still on deck")
+			check(not litter in r.sacks, "and picks up nothing it is dragged over")
+			check(r.haul_speed() < 0.45, "heavily loaded it is slow going (%.2f)" % r.haul_speed())
+			check(p.hauling == r and Vector2(p.global_position.x - r.global_position.x, p.global_position.z - r.global_position.z).length() < Raft.HITCH + 0.5, "it trails behind you")
+			p.put_down()
+			for k in 40:
+				await get_tree().physics_frame
+			var lay: Vector3 = r.global_position
+			w.wind = Vector3(9, 0, 9)
+			await _run_for(1.2, func(): return false)
+			w.wind = Vector3.ZERO
+			check(p.hauling == null and r.hauled_by == null and r.global_position.distance_to(lay) < 0.01, "let go of, it lies where it is, wind or no")
+			check(not litter in r.sacks, "still without what lies under it")
+			check("Drag" in r.prompt(p) and not "Board" in r.prompt(p), "on land it is dragged, not boarded (%s)" % r.prompt(p))
+			var saved: Dictionary = r.to_dict()
+			var r3: Node = w.add_raft(Vector3(saved.pos[0], saved.pos[1], saved.pos[2]), saved.yaw, JSON.parse_string(JSON.stringify(saved)))
+			Game.rafts.erase(r)
+			for k in 5:
+				await get_tree().physics_frame
+			check(r3.beached() and r3.global_position.distance_to(lay) < 0.05 and r3.cargo == heavy, "saved and loaded it lies there still, its cargo aboard")
+			r3.queue_free()
+			Game.rafts.append(r)
+			await _frames(2)
+			r.stow(heavy)
+			# A house stands in the way.
+			var hs: Node = w.add_house(r.global_position + up * 12.0, 0.0)
+			check(not r._can_drag(hs.global_position, up), "not through a house")
+			hs.queue_free()
+			await _frames(2)
+			# And back into the water, where it floats again.
+			r.interact(p)
+			check(p.hauling == r, "E takes hold of it on land")
+			p.global_position = r.global_position - up * 1.9
+			await walk.call(-up, 8.0)
+			check(p.hauling == r and not r.beached() and r.global_position.y < w.water_level() + 0.12, "dragged back into the water it floats again (%s, %.2f, %.2f deep)" % [p.hauling == r, r.global_position.y, r.depth_at(r.global_position)])
+			if p.hauling == r:
+				p.put_down()
+			# Out of your depth you let go.
+			p.start_haul(r)
+			p.global_position.y = w.water_level() - 1.5
+			r.haul_follow(p)
+			check(p.hauling == null and r.hauled_by == null, "out of your depth you let go")
+			# Struck, you let go too.
+			p.global_position = shore + up * 2.0
+			p.start_haul(r)
+			p.hurt(1.0, p.global_position + up * 2.0)
+			check(p.hauling == null, "attacked, you let go")
+			r.craft_interact(p)
+			r.board(p)
+			check(p.riding == null, "nobody boards it while it is dragged")
+			p.put_down()
+			litter.queue_free()
+			heavy.queue_free()
+			await _frames(2)
+			r._yaw = raft_yaw
+			r.global_position = was_at
+			r.vel = Vector3.ZERO
+			r.tied = true
 	# Fishing off the end of the dock, a fish reeled in is hauled up onto the deck.
 	p.global_position = d.to_global(Vector3(0, 0.05, -Dock.LEN + 1.0))
 	await _frames(3)
@@ -9893,6 +10182,93 @@ func test_metals() -> void:
 		check(ww._ring_stones(1, 4) == 0 and ww._ring_stones(2, 4) > 0 and ww._ring_stones(4, 4) == 8, "the first click digs the hole, the rest set all eight stones")
 		ww.recipe = {}
 		w.close_work()
+	# Washed wherever there is water within reach, looking at it or not: knelt
+	# at a tree on the bank, or aboard a raft. Not inland.
+	var wash := func(out: String, grit: Dictionary) -> String:
+		w.start_work()
+		if w.work == null:
+			return "can't kneel"
+		_lay_all(w.work, grit)
+		var wo: Dictionary = _option_for(w.work, out)
+		var how := "no option"
+		if not wo.is_empty():
+			how = ", ".join(wo.missing)
+			if how == "":
+				how = "washed" if _make(w.work, wo.recipe) else "not finished"
+		w.close_work()
+		return how
+	var wash_home: Vector3 = p.global_position
+	var bank := Vector3.INF
+	var inland := Vector3.INF
+	for k in 6000:
+		var wa := TAU * k * 0.618
+		var wq: Vector3 = wash_home + Vector3(cos(wa), 0, sin(wa)) * (2.0 + k * 0.02)
+		wq.y = w.ground_height(wq.x, wq.z)
+		var low := INF
+		for j in 16:
+			var rim: Vector3 = wq + Vector3(cos(TAU * j / 16.0), 0, sin(TAU * j / 16.0)) * (0.8 if wq.y < w.water_level() + 0.4 else 3.0)
+			low = minf(low, w.ground_height(rim.x, rim.z))
+		if bank == Vector3.INF and wq.y > w.water_level() + 0.03 and low < w.water_level() - 0.05:
+			bank = wq
+		if inland == Vector3.INF and wq.y > w.water_level() + 0.4 and low > w.water_level() + 0.2:
+			inland = wq
+	check(bank.is_finite() and inland.is_finite(), "there is a bank to wash at, and ground away from it")
+	if bank.is_finite() and inland.is_finite():
+		var bag: Array = Game.inventory.slots.duplicate(true)
+		Game.inventory.clear()
+		Game.inventory.add("washing_pan", 1)
+		for c in [["copper_grains", {"smashed_native_copper": 1}], ["sifted_copper_ore", {"crushed_copper_ore": 1}]]:
+			p.global_position = bank + Vector3(0, 0.02, 0)
+			p.focus = null
+			p.focus_water = true
+			var how: String = wash.call(c[0], c[1])
+			check(how == "washed", "%s is washed looking at the water (%s)" % [c[0], how])
+			p.global_position = bank + Vector3(0, 0.02, 0)
+			p.focus_water = false
+			how = wash.call(c[0], c[1])
+			check(how == "washed", "and at the water's edge looking elsewhere (%s)" % how)
+			p.global_position = inland
+			how = wash.call(c[0], c[1])
+			check("within reach" in how, "but not inland (%s)" % how)
+		# A log beside you on the bank takes the kneel; you can still wash there.
+		p.global_position = bank + Vector3(0, 0.02, 0)
+		p.focus_water = true
+		var near_log: Node = w.add_log("log", bank - p.global_basis.z * 1.0, 0.0, "calamites")
+		await _frames(1)
+		p.focus = null
+		p.focus_water = true
+		p.global_position = bank + Vector3(0, 0.02, 0)
+		var by_log: String = wash.call("copper_grains", {"smashed_native_copper": 1})
+		check(by_log == "washed", "with a log beside you too (%s)" % by_log)
+		near_log.queue_free()
+		# Aboard a raft, out of sight of the bank.
+		var sea := Vector3.INF
+		for k in 4000:
+			var sw: Vector3 = wash_home + Vector3(cos(k * 0.618 * TAU), 0, sin(k * 0.618 * TAU)) * (k * 0.05)
+			if w.water_level() - w.ground_height(sw.x, sw.z) > 1.5:
+				sea = sw
+				break
+		check(sea.is_finite(), "and there is open water")
+		if sea.is_finite():
+			var wr: Node = w.add_raft(Vector3(sea.x, w.water_level(), sea.z), 0.0)
+			wr.build_to(preload("res://src/world/raft.gd").PARTS.size())
+			wr.tied = false
+			await _frames(2)
+			wr.board(p)
+			await _frames(2)
+			p.focus = wr
+			p.focus_water = false
+			var aboard: String = wash.call("copper_grains", {"smashed_native_copper": 1})
+			check(aboard == "washed", "aboard a raft you wash over its side (%s)" % aboard)
+			wr.leave(p)
+			wr.queue_free()
+		Game.inventory.clear()
+		for k in bag.size():
+			Game.inventory.slots[k] = bag[k]
+		p.global_position = wash_home
+		p.focus = null
+		p.focus_water = false
+		await _frames(2)
 	Game.inventory.remove("smashed_native_copper", Game.inventory.count("smashed_native_copper"))
 	Game.inventory.remove("crushed_copper_ore", Game.inventory.count("crushed_copper_ore"))
 	Game.inventory.remove("stone_grit", Game.inventory.count("stone_grit"))
@@ -10028,6 +10404,21 @@ func test_metals() -> void:
 	Game.inventory.selected = Game.inventory.find("ember")
 	cl.interact(p)
 	check(cl.lit() and Game.inventory.count("ember") == 0, "an ember lights it")
+	var cl_d: Node = w.add_clamp(dry + Vector3(1.5, 0, 2.5), 0.0)
+	await _frames(1)
+	Game.inventory.remove("bow_drill", Game.inventory.count("bow_drill"))
+	var empty_slot: int = Game.inventory.slots.find(null)
+	Game.inventory.selected = empty_slot
+	cl_d.interact(p)
+	check(not cl_d.lit() and "bow drill" in cl_d.prompt(p), "with nothing to light it, it stays cold (%s)" % cl_d.prompt(p))
+	Game.inventory.add("bow_drill", 1, 0.0, true)
+	Game.inventory.selected = Game.inventory.find("bow_drill")
+	check("[E]" in cl_d.prompt(p), "a bow drill in hand offers to light it")
+	cl_d.interact(p)
+	check(cl_d.lit() and Game.inventory.count("bow_drill") == 1, "and does, without being used up")
+	cl_d.queue_free()
+	Game.inventory.remove("bow_drill", 1)
+	await _frames(1)
 	Game.time += Clamp.BURN + 1.0
 	check(cl.done(), "a day later it has burnt through")
 	var cl_at: Vector3 = cl.global_position
@@ -10406,6 +10797,8 @@ func test_endgame_items() -> void:
 	for id in ["rough_iron_saw_blade", "iron_saw_blade", "iron_saw", "copper_nail", "iron_nail", "mould_nail"]:
 		check(Items.RECIPES.any(func(r): return r.out == id) or Items.def(id).has("cook") or id == "mould_nail", "%s can be made" % id)
 	check(not Assets.mould_hollow("nail").is_empty(), "the nail mould has its hollows")
+	check(Items.recipe_for("iron_nail").n == 15, "fifteen iron nails are drawn out at a time")
+	check(Items.recipe_for("copper_nail").n == 15 and Assets.mould_hollow("nail").size() == 15, "and casts fifteen nails")
 
 	# Furniture: set down, three blows, carried.
 	p.start_haul(chair)
@@ -10714,16 +11107,9 @@ func test_endgame_logs() -> void:
 			w.work.step()
 		w.close_work()
 		await _frames(1)
-		var pile: Node = w.stack_near("board_" + row[0], lg.global_position if is_instance_valid(lg) else at)
-		var got := 0
-		for st in get_tree().get_nodes_in_group("stacks"):
-			if st.item_id == "board_" + row[0]:
-				got += st.count
-		for dr in get_tree().get_nodes_in_group("drops"):
-			if dr.get("item_id") == "board_" + row[0]:
-				got += int(dr.get("count") if dr.get("count") != null else 0)
-		check(got == row[1] or pile != null, "they land in a pile beside it")
-		check(Game.inventory.count("board_" + row[0]) == 0, "not in your bag")
+		check(not "pile" in sw.recipe.label, "and promises no pile (%s)" % sw.recipe.label)
+		check(Game.inventory.count("board_" + row[0]) == row[1], "they go into your bag (%d)" % Game.inventory.count("board_" + row[0]))
+		check(w.stack_near("board_" + row[0], at) == null, "not in a pile beside it")
 		var job: Dictionary = Items.wood_job(Items.woodwork("short_log")[0], row[0])
 		check(int(job.give.firewood) == row[3], "a short round splits into %d firewood" % row[3])
 	var soft: Node = w.add_log("log", at + Vector3(3, 0, 0), 0.0, "calamites")

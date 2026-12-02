@@ -33,6 +33,21 @@
     <category>AdventureGame</category>
   </categories>
   <releases>
+    <release version="0.2.4.4" date="2026-12-01">
+      <description>
+        <p>Basking Uranocentrodons creep up on rafts, dive and may bite a corner, and big water predators flee when hit from a raft. Bow drills light charcoal clamps, nails come fifteen at a time, crushed copper ore washes one for one, and worked hardwood goes into your bag.</p>
+      </description>
+    </release>
+    <release version="0.2.4.3" date="2026-11-30">
+      <description>
+        <p>Copper can be washed anywhere water is within reach, including by trees and on a raft.</p>
+      </description>
+    </release>
+    <release version="0.2.4.2" date="2026-11-30">
+      <description>
+        <p>Rafts float on any water, however shallow, and can be dragged over land.</p>
+      </description>
+    </release>
     <release version="0.2.4.1" date="2026-11-30">
       <description>
         <p>Difficulty levels for new worlds (Casual, Normal and Scarce) and optional permadeath. Worlds can be renamed. Fixes to how animals find their way, and other bug fixes.</p>

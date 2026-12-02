@@ -1,7 +1,7 @@
 extends StaticBody3D
 ## A charcoal clamp (group "clamps", metals.md): a pit of firewood sealed
 ## under wet clay, built by hand (items.gd, `build` "clamp"). Lit with an
-## ember or a lit torch (E), it smoulders under a thin smoke for BURN (a game
+## ember, a lit torch, a fire striker or a bow drill in the bag (E), it smoulders under a thin smoke for BURN (a game
 ## day), then a shovel breaks it open for 8-12 charcoal. Opened early, some
 ## of the wood is still only charred sticks. Broken up unlit, the firewood
 ## comes back.
@@ -79,9 +79,9 @@ func prompt(_player: Node) -> String:
 	var mattock: bool = "dig" in Items.def(held).get("tags", [])
 	var tool := Items.tool_word(held)
 	if not lit():
-		if held in ["ember", "torch_lit", "fire_striker"]:
-			return "Light the charcoal clamp [E]"
-		return "Charcoal clamp: light it with an ember or a lit torch%s" % ("   (swing the %s to break it up)" % tool if mattock else "")
+		if held in ["ember", "torch_lit", "fire_striker"] or Game.inventory.count("bow_drill") > 0:
+			return "Light the charcoal clamp [E]%s" % ("   (swing the %s to break it up)" % tool if mattock else "")
+		return "Charcoal clamp: light it with an ember, a bow drill or a lit torch%s" % ("   (swing the %s to break it up)" % tool if mattock else "")
 	if done():
 		return "Charcoal clamp, burnt through: %s" % ("swing the %s to break it open" % tool if mattock else "break it open with a shovel")
 	var left := BURN - (Game.time - lit_at)
@@ -96,7 +96,7 @@ func interact(_player: Node) -> void:
 		Game.inventory.take(Game.inventory.selected, 1)
 	elif held == "fire_striker":
 		Game.inventory.spark()
-	elif held != "torch_lit":
+	elif held != "torch_lit" and Game.inventory.count("bow_drill") == 0:
 		return
 	lit_at = Game.time
 	_smoke.emitting = true

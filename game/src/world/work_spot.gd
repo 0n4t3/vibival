@@ -74,6 +74,8 @@ var house_log: Node3D = null   # the log carried there for its next stilt (hidde
 var trap: Node3D = null        # a fish trap or snare being baited
 var plot: Node3D = null        # a dug hole something is being planted in
 var station: Node3D = null     # a furnace, anvil or meteorite knelt at (metals.md)
+const WATER_REACH := 1.6         # water this near can be washed in
+const WATER_UP := 1.0            # and no further below you than this
 var station_kind := ""         # "furnace", "anvil", "boulder" (an anvil stone still rough), "meteorite", or "water" (looking at the water)
 
 var _piles: Array = []         # pile nodes
@@ -560,11 +562,11 @@ func missing_for(r: Dictionary) -> Array:
 				missing.append("a %s to work with" % Items.TAG_TOOLS.get(tag, tag))
 	if tags_missing and r.has("tool_why"):
 		missing.append(r.tool_why)
-	if r.has("at"):
+	if r.has("at") and not (r.at == "water" and at_water()):
 		if station_kind != r.at:
 			missing.append({"furnace": "a finished furnace to work at (kneel at it)", "anvil": "an anvil to work at (kneel at it)",
-					"meteorite": "a meteorite to work at", "water": "the water to wash it in (kneel looking at the water)"}.get(r.at, r.at))
-		elif r.at != "water" and not _station_ok():
+					"meteorite": "a meteorite to work at", "water": "water within reach to wash it in (kneel at its edge)"}.get(r.at, r.at))
+		elif not _station_ok():
 			missing.append("the %s, where it stands" % r.at)
 		elif r.at == "furnace" and not station.complete():
 			missing.append("a finished furnace (it still needs: %s)" % station.next_part().verb.to_lower())
@@ -587,6 +589,27 @@ func missing_for(r: Dictionary) -> Array:
 		if site != "ok":
 			missing.append(site)
 	return missing
+
+
+func at_water() -> bool:
+	## Whether you can wash something here: you knelt looking at the water, or
+	## there is some within arm's reach (at a tree by the bank, on a raft or
+	## a dock).
+	if station_kind == "water":
+		return true
+	if player == null or not is_instance_valid(player) or player.world == null or not player.world.has_method("ground_height"):
+		return false
+	var wl: float = player.water_level()
+	if wl == -INF or player.global_position.y - wl > WATER_UP:
+		return false
+	for c in [player.global_position, global_position]:
+		for k in 12:
+			for d in [0.0, 0.8, WATER_REACH]:
+				var q: Vector3 = c + Vector3(cos(TAU * k / 12.0), 0, sin(TAU * k / 12.0)) * d
+				var g: float = player.world.ground_height(q.x, q.z)
+				if g > -INF and g < wl - 0.02:
+					return true
+	return false
 
 
 func _uses_of(id: String) -> int:
@@ -918,7 +941,7 @@ func _build_here(r: Dictionary) -> void:
 	Sfx.play("craft", -4.0)
 	Game.crafted.emit(r.out)
 	if r.build == "clamp":
-		Game.notify("You build a charcoal clamp. Light it with an ember or a lit torch (E), and leave it to smoulder for a day.")
+		Game.notify("You build a charcoal clamp. Light it with an ember, a bow drill or a lit torch (E), and leave it to smoulder for a day.")
 	else:
 		Game.notify("You lay the furnace's stone ring. Build the rest on it (E): the clay shaft comes next.")
 	_rebuild_work()
@@ -1130,17 +1153,6 @@ func _butcher_step() -> void:
 	finished.emit("")
 
 
-func _wood_out(id: String, n: int, world: Node) -> void:
-	## What a job on a log gives: to you, or from a big hardwood log, too much
-	## to hold, in a pile of its own beside the log, spaced by the log's width.
-	if not wood.hardwood() or world == null or not world.has_method("pile_item"):
-		_give(id, n, 0.0)
-		return
-	var side: Vector3 = wood.global_basis.z.normalized()
-	var k := ["board", "firewood", "bark", "branch"].find(id.get_slice("_", 0))
-	world.pile_item(id, n, wood.global_position + side * (wood.radius() + 0.55 + maxi(k, 0) * 0.55))
-
-
 func _wood_step() -> void:
 	## One axe stroke into the wood. The last one fells the tree, cuts the log
 	## off the trunk, or finishes stripping, cutting, hewing or splitting it.
@@ -1194,7 +1206,7 @@ func _wood_step() -> void:
 					player.velocity = Vector3.ZERO
 		"strip":
 			for id in r.give:
-				_wood_out(id, r.give[id], world)
+				_give(id, r.give[id], 0.0)
 				Game.picked.emit(id)
 			wood.set_id(r.out)
 			Game.notify("You strip the log: %s." % r.label)
@@ -1218,7 +1230,7 @@ func _wood_step() -> void:
 				var gid: String = id
 				if id == "board" and Items.exists("board_" + String(wood.kind)):
 					gid = "board_" + String(wood.kind)
-				_wood_out(gid, r.give[id], world)
+				_give(gid, r.give[id], 0.0)
 				Game.picked.emit(gid)
 				got.append("%s x%d" % [Items.item_name(gid), r.give[id]])
 			wood.queue_free()
@@ -3039,7 +3051,7 @@ func _mould_grains(b, kind: String, left: float, col: Color, at: Vector3) -> voi
 	## Copper grains heaped in a mould's hollow, `left` (0..1) of them.
 	var hollow: Array = Assets.mould_hollow(kind)
 	for i in roundi(9 * left):
-		var poly: Array = hollow[i % hollow.size()]
+		var poly: Array = hollow[i % hollow.size() if hollow.size() < 9 else i * hollow.size() / 9]
 		var p: Vector2 = poly[_rng.randi() % poly.size()].lerp(poly[0], 0.4)
 		b.blob(at + Vector3(p.x, Assets.MOULD_SIZE.y + 0.006, p.y), Vector3.ONE * 0.011, 1, 4, col, _rng, 0.3, "metal")
 

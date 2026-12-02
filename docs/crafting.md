@@ -516,8 +516,8 @@ Once you can work metal, **nails** and a **saw** open up a new set of things to
 build. Copper and iron nails do the same job and are used up as you build. The
 saw and hammer stay in your bag and are never put on the workbench rack.
 
-Cast **6 copper nails** from one copper and one charcoal in a fired nail mould
-at the furnace, or hammer **10 iron nails** from one refined iron.
+Cast **15 copper nails** from one copper and one charcoal in a fired nail mould
+at the furnace, or hammer **15 iron nails** from one refined iron.
 
 | Build | Materials | Tools in your bag | What it does |
 |---|---|---|---|
@@ -558,6 +558,9 @@ longer to work and give far more:
 | Boards | 5 | 12 | 17 |
 | Firewood per short log | 4 | 10 | 14 |
 | Bark | 6 | 15 | 20 |
+
+What you get from one goes into your bag, as with softwood, or onto the ground
+when your bag is out of slots.
 
 You drag a hardwood log by one end at half walking speed. It can go on the
 handcart or the raft, but not up a ladder. A Lepidodendron log takes 2 of the

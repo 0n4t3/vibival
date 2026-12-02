@@ -302,7 +302,7 @@ const ITEMS := {
 	# unlit campfire with fuel and blown on, it lights it (campfire.gd).
 	"ember": {"name": "Ember", "desc": "A glowing coal from a fire. Blow it to flame in a campfire with fuel before it goes out.", "stack": 1, "w": 0.05,
 		"color": Color(1.0, 0.42, 0.12), "shape": "ember", "decay": 180.0, "spoil": "", "goes_out": true},
-	"bow_drill": {"name": "Bow Drill", "desc": "Lights campfires. Keep it in your inventory.", "stack": 1, "w": 0.6,
+	"bow_drill": {"name": "Bow Drill", "desc": "Lights campfires and charcoal clamps. Keep it in your inventory.", "stack": 1, "w": 0.6,
 		"color": Color(0.60, 0.48, 0.30), "shape": "drill", "tags": ["fire"]},
 	# Farming (compost.gd, plot.gd): a basket filled to level 20 composts for
 	# 5 days (twice as long with sticks or branches in it, three times with a
@@ -528,7 +528,7 @@ const ITEMS := {
 	# twice the steps) until it is sharpened again. `breaks`: a stone tool's
 	# head can snap off after STONE_SAFE uses, leaving this in your hand.
 	# "copper" stands for anything castable (`as` "copper") in recipes.
-	"charcoal_clamp": {"name": "Charcoal Clamp", "desc": "A pit of firewood sealed under clay, built where you kneel. Lit with an ember or a lit torch, it smoulders for a day into charcoal.", "stack": 1, "w": 1.0,
+	"charcoal_clamp": {"name": "Charcoal Clamp", "desc": "A pit of firewood sealed under clay, built where you kneel. Lit with a bow drill or any flame, it smoulders a day into charcoal.", "stack": 1, "w": 1.0,
 		"color": Color(0.50, 0.45, 0.38), "shape": "compost", "build": "clamp"},
 	"furnace": {"name": "Clay Furnace", "desc": "A waist-high clay shaft on a ring of river stones, blown with a blowpipe. All the hot work with copper is done at it: smelting and casting.", "stack": 1, "w": 1.0,
 		"color": Color(0.62, 0.42, 0.30), "shape": "pot", "build": "furnace"},
@@ -540,7 +540,7 @@ const ITEMS := {
 		"color": Color(0.24, 0.56, 0.40), "shape": "rock", "pile": true},
 	"smashed_native_copper": {"name": "Smashed Native Copper", "desc": "Native copper beaten to grit and flakes. Wash the copper out of the grit in a washing pan at the water.", "stack": 20, "w": 0.4,
 		"color": Color(0.58, 0.48, 0.40), "shape": "salt", "pile": true},
-	"crushed_copper_ore": {"name": "Crushed Copper Ore", "desc": "Malachite crushed to green grit. Wash it in a washing pan at the water: two make one sifted ore.", "stack": 20, "w": 1.0,
+	"crushed_copper_ore": {"name": "Crushed Copper Ore", "desc": "Malachite crushed to green grit. Wash it in a washing pan at the water: it washes to sifted ore, one for one.", "stack": 20, "w": 1.0,
 		"color": Color(0.36, 0.56, 0.44), "shape": "salt", "pile": true},
 	"copper_grains": {"name": "Copper Grains", "desc": "Bright copper washed out of smashed native copper, ready to fill a mould.", "stack": 20, "w": 0.4,
 		"color": Color(0.80, 0.47, 0.24), "shape": "salt", "pile": true, "as": "copper"},
@@ -709,7 +709,7 @@ const ITEMS := {
 		"color": Color(0.60, 0.61, 0.63), "shape": "nail", "as": "any_nail"},
 	"mould_nail_unfired": {"name": "Unfired Nail Mould", "desc": "Fire it in a campfire before use.", "stack": 2, "w": 1.6,
 		"color": Color(0.58, 0.56, 0.52), "shape": "mould", "cook": "mould_nail", "cook_time": 80.0},
-	"mould_nail": {"name": "Nail Mould", "desc": "A fired clay mould for six nails. Cast copper in it at the furnace.", "stack": 2, "w": 1.0,
+	"mould_nail": {"name": "Nail Mould", "desc": "A fired clay mould for fifteen nails. Cast copper in it at the furnace.", "stack": 2, "w": 1.0,
 		"color": Color(0.70, 0.42, 0.28), "shape": "mould", "uses": 5},
 	"rough_iron_saw_blade": {"name": "Rough Iron Saw Blade", "desc": "Hammered to shape. Grind its teeth sharp at the anvil's whetstone.", "stack": 4, "w": 0.8,
 		"color": Color(0.36, 0.35, 0.34), "shape": "saw_blade"},
@@ -1076,7 +1076,7 @@ const RECIPES := [
 		"cat": "Metal", "act": "steps", "steps": 5, "verb": "Wash out copper grains",
 		"step_how": ["Click to scoop water into the pan over the grit.", "Click to swirl it round.", "Click to tip it and pour the light grit off.", "Click to swirl it again.", "Click to pick the copper grains out of the bottom."],
 		"how": "At the water's edge, scoop water into the pan, swirl it and pour off the light grit until only the heavy copper is left."},
-	{"out": "sifted_copper_ore", "n": 1, "in": {"crushed_copper_ore": 2}, "tools": {"washing_pan": 1}, "at": "water", "where": "swamp", "tier": "hand",
+	{"out": "sifted_copper_ore", "n": 1, "in": {"crushed_copper_ore": 1}, "tools": {"washing_pan": 1}, "at": "water", "where": "swamp", "tier": "hand",
 		"cat": "Metal", "act": "steps", "steps": 6, "verb": "Wash crushed ore",
 		"step_how": ["Click to scoop water into the pan over the grit.", "Click to swirl it round.", "Click to tip it and pour the light grit off.", "Click to scoop more water in.", "Click to swirl and pour off again.", "Click to pick out the heavy green ore."],
 		"how": "At the water's edge, scoop water into the pan, swirl it and pour off the light grit until only the heavy ore is left. It weighs half what went in."},
@@ -1301,15 +1301,15 @@ const RECIPES := [
 	# --- End-game woodworking (construction.md) ---
 	{"out": "mould_nail_unfired", "n": 1, "in": {"clay": 3, "ash": 1}, "tool_tag": "cut", "where": "swamp", "tier": "bench", "rack": "clay_platter",
 		"cat": "Metal", "act": "steps", "steps": 4, "verb": "Press a nail mould",
-		"how": "Click to knead the ash into the clay, press it into a thick slab on the platter and cut six nail hollows with your blade. Fire it in a campfire."},
-	{"out": "copper_nail", "n": 6, "in": {"copper": 1, "charcoal": 1}, "tools": {"mould_nail": 1}, "wear": "mould_nail", "sharpen": [0], "cast": true, "melt": [3, 8], "at": "furnace",
-		"where": "swamp", "tier": "metal", "cat": "Metal", "act": "steps", "steps": 10, "verb": "Cast six nails",
+		"how": "Click to knead the ash into the clay, press it into a thick slab on the platter and cut fifteen nail hollows with your blade. Fire it in a campfire."},
+	{"out": "copper_nail", "n": 15, "in": {"copper": 1, "charcoal": 1}, "tools": {"mould_nail": 1}, "wear": "mould_nail", "sharpen": [0], "cast": true, "melt": [3, 8], "at": "furnace",
+		"where": "swamp", "tier": "metal", "cat": "Metal", "act": "steps", "steps": 10, "verb": "Cast fifteen nails",
 		"wear_how": "Click to fill the mould with copper (each casting wears it: it cracks after 5).",
 		"step_how": ["Click to fill the mould with copper.", "Click to bed the mould down in the charcoal.", "Click to blow the furnace up to heat.", "Blow: keep the furnace at full heat (orange) while the copper melts.", "Blow: keep it at full heat.", "Blow: keep it at full heat.", "Blow: keep it at full heat.", "Blow: keep it at full heat.", "Click to rake the mould out with a stick and let it cool.", "Click to break the casting out."],
 		"how": "Fill the mould with copper, bed it in the charcoal, blow the furnace up to full heat and hold it there, then rake it out and break the nails out."},
-	{"out": "iron_nail", "n": 10, "in": {"refined_iron": 1}, "tool_tag": "hammer", "tool_why": "a copper hammer (stone just bounces off iron)", "fast_tool": "iron_hammer", "hammer_wear": true,
-		"at": "anvil", "where": "swamp", "tier": "metal", "cat": "Metal", "act": "steps", "steps": 12, "verb": "Draw out ten nails",
-		"how": "Click the glowing spots to draw the cold iron out into a rod and cut and head ten nails from it."},
+	{"out": "iron_nail", "n": 15, "in": {"refined_iron": 1}, "tool_tag": "hammer", "tool_why": "a copper hammer (stone just bounces off iron)", "fast_tool": "iron_hammer", "hammer_wear": true,
+		"at": "anvil", "where": "swamp", "tier": "metal", "cat": "Metal", "act": "steps", "steps": 12, "verb": "Draw out fifteen nails",
+		"how": "Click the glowing spots to draw the cold iron out into a rod and cut and head fifteen nails from it."},
 	{"out": "rough_iron_saw_blade", "n": 1, "in": {"refined_iron_bar": 1}, "tool_tag": "hammer", "tool_why": "a copper hammer (stone just bounces off iron)", "fast_tool": "iron_hammer", "hammer_wear": true,
 		"at": "anvil", "where": "swamp", "tier": "metal", "cat": "Metal", "act": "steps", "steps": 26, "verb": "Hammer out a saw blade",
 		"how": "Click the glowing spots to strike the cold iron, moving round the piece. Cold iron moves slowly."},
@@ -1775,7 +1775,7 @@ func wood_job(r: Dictionary, kind: String) -> Dictionary:
 			out.give[id] = int(big[id])
 		parts.append("%s x%d" % [item_name(id), out.give[id]])
 	if not parts.is_empty():
-		out.label = ", ".join(parts) + ", left in a pile beside it"
+		out.label = ", ".join(parts)
 	return out
 
 

@@ -2524,7 +2524,7 @@ func dock_blocker(at: Vector3, yaw: float) -> String:
 		if dd > Dock.DEEP:
 			return "Too deep: the piles wouldn't reach the bottom."
 	var berth := at + basis * Vector3(Dock.BERTH.x, 0, Dock.BERTH.z)
-	if water_level() - ground_height(berth.x, berth.z) < Raft.DRAFT + 0.1:
+	if water_level() - ground_height(berth.x, berth.z) < Dock.SHALLOW:
 		return "Too shallow beside the far end to float a raft."
 	for d in Game.docks:
 		if Vector2(d.global_position.x - at.x, d.global_position.z - at.z).length() < Dock.SPACING:

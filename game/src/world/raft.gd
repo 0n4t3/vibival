@@ -2,16 +2,20 @@ extends "res://src/world/site.gd"
 ## A raft of six Calamites logs (group "rafts", Game.rafts), built part by
 ## part on a finished dock's slipway (dock.gd), then poled out over the water.
 ##
-## Board it with E. Holding a raft pole, the movement keys pole it along, at
-## any depth; it is slow, carries its way and is pushed by the wind. It
-## grounds in the shallows, where you step off and wade. Stepping off at a
-## finished dock ties it up there.
+## Board it with E. Holding a raft pole, the movement keys pole it along,
+## over any water however shallow; it is slow, carries its way and is pushed by the
+## wind. Only dry land stops it (beached). Stepping off at a finished dock ties
+## it up there.
+##
+## C, beside it, takes hold of it and drags it (E does too once it is beached):
+## it trails behind you over land, with what is on it, and floats again where
+## there is water. Its load slows you, and a cliff, a house or a dock stops it.
+## Being attacked, or out of your depth, you let go.
 ##
 ## It has no hold: sacks set down on it (Use) are lashed to its four corners
 ## and ride with it, and one hauled thing (a log, a pot, an anvil stone, a
 ## meteorite) set down on it rides in the middle, all turning with the deck.
-## Their weight slows it, makes it ride lower and, packed to one side, makes
-## it list. Nothing is carried in your arms while aboard (player.carry_blocked):
+## Their weight slows it and, packed to one side, makes it list. Nothing is carried in your arms while aboard (player.carry_blocked):
 ## load and unload it standing beside it or on its deck, before you board.
 ##
 ## Out on open water a big amphibian may clamp its jaws on a corner
@@ -22,7 +26,7 @@ extends "res://src/world/site.gd"
 ## once in BITE_GAP seconds.
 ##
 ## It is light, dry Calamites and rides high: the logs barely dip into the
-## water (RIDE), so it floats in all but the barest shallows.
+## water (RIDE), so it floats on any water at all.
 ##
 ## Local space: y = 0 is RIDE above the waterline, the bow is -Z.
 
@@ -42,11 +46,14 @@ const SPEED := 3.0
 const ACCEL := 2.0
 const DRAG := 0.5
 const TURN := 0.9
-const DRAFT := 0.1                   # it grounds in water shallower than this (a little more when loaded)
 const RIDE := 0.1                    # how high it floats: its origin is this far above the water
 const LOAD_REF := 150.0              # kg of cargo that halves how fast it gets going
 const WIND_PUSH := 0.035
 const TIE_REACH := 7.0               # stepping off this near a finished dock's berth ties up there
+const HITCH := 1.9                   # dragged, from its middle to where you hold it
+const STEEP := 1.2                   # rise over run it can't be dragged up or down
+const WADE := 1.25                   # in water deeper than this you can't drag it
+const SLOPE_MAX := 0.6               # how far (radians) it leans with the ground it lies on
 const TIP := 0.5                     # radians of tilt that tips you in
 
 const BITE_GAP := 20.0               # never bitten again sooner than this
@@ -86,11 +93,17 @@ var _cargo_yaw := 0.0                         # the hauled thing's heading on th
 
 var biter: Node3D = null     # the animal with its jaws on a corner
 var bite_corner := -1        # the corner under attack (from the warning on), or -1
+var bite_from: Node3D = null # the one that dived under to bite (creature.gd "feint"), or null
 var bite_cd := BITE_GAP
 var bite_t := 0.0            # seconds left: of the warning, then of the window
 var bite_missed := false     # the first window ran out: the corner is under
 var next_bite := -1.0        # tests: force the next bite roll (0..1)
 
+var hauled_by: Node3D = null # who drags it
+var _rest_at := Vector3.INF  # where _bed was last worked out (x, yaw, z)
+var _bed := 0.0              # the height it lies at there: the water's, or the ground's
+var _slope := Vector2.ZERO   # and how it leans on it
+var _blocked_said := 0.0
 var _tilt_v := Vector2.ZERO
 var _yaw := 0.0
 var _scan_t := 0.0
@@ -174,7 +187,7 @@ func _log_x(i: int) -> float:
 
 
 func can_tear_down() -> bool:
-	return not preview and rider == null and biter == null
+	return not preview and rider == null and biter == null and hauled_by == null
 
 
 func _on_torn_down() -> void:
@@ -200,6 +213,8 @@ func floor_top(p: Vector3) -> float:
 	var l := to_local(p)
 	if absf(l.x) > HALF.x or absf(l.z) > HALF.y or l.y < -0.8 or l.y > 3.0:
 		return -INF
+	if beached():
+		return to_global(Vector3(l.x, TOP, l.z)).y  # it leans with the ground
 	return global_position.y + TOP
 
 
@@ -288,11 +303,6 @@ func _cargo_kg() -> float:
 	return 20.0
 
 
-func draft() -> float:
-	## Water shallower than this grounds it.
-	return DRAFT + load_kg() / 2500.0
-
-
 func rest_tilt() -> Vector2:
 	## How it lists at rest under what is lashed to its corners.
 	var t := Vector2.ZERO
@@ -308,6 +318,36 @@ func depth_at(p: Vector3) -> float:
 	return _water() - _ground(p)
 
 
+func beached() -> bool:
+	## Lying on dry land.
+	return not tied and depth_at(global_position) <= 0.0
+
+
+func _surface(p: Vector3) -> float:
+	## What would hold it up at p: the water, or the ground above it.
+	return maxf(_water(), world.ground_height(p.x, p.z) if world and world.has_method("ground_height") else -INF)
+
+
+func _settle() -> void:
+	## Its height: afloat, or lying on the ground and leaning with it.
+	if tied:
+		_rest_at = Vector3.INF
+		_bed = _water()
+		_slope = Vector2.ZERO
+	else:
+		var key := Vector3(global_position.x, _yaw, global_position.z)
+		if key != _rest_at:
+			_rest_at = key
+			var b := Basis(Vector3.UP, _yaw)
+			var right := _surface(global_position + b * Vector3(HALF.x, 0, 0))
+			var left := _surface(global_position + b * Vector3(-HALF.x, 0, 0))
+			var stern := _surface(global_position + b * Vector3(0, 0, HALF.y))
+			var bow := _surface(global_position + b * Vector3(0, 0, -HALF.y))
+			_bed = maxf(_surface(global_position), maxf((right + left) * 0.5, (bow + stern) * 0.5))
+			_slope = Vector2(atan2(left - right, HALF.x * 2.0), atan2(bow - stern, HALF.y * 2.0)).limit_length(SLOPE_MAX)
+	global_position.y = _bed + RIDE
+
+
 func _drop_gone() -> void:
 	for i in sacks.size():
 		if sacks[i] != null and (not is_instance_valid(sacks[i]) or sacks[i].is_queued_for_deletion()):
@@ -320,9 +360,12 @@ func _adopt() -> void:
 	## Sacks and one hauled thing set down on the deck are lashed on, and ride
 	## with it from then on (after a load, too: they were saved where they rode).
 	_drop_gone()
+	if hauled_by != null:
+		return  # dragged over something lying on the ground, it doesn't pick it up
+	var dry := beached()
 	for s in get_tree().get_nodes_in_group("stashes"):
 		if s in sacks or s.is_queued_for_deletion() or not over(s.global_position, 0.1) \
-				or absf(s.global_position.y - (global_position.y + TOP)) > 0.7:
+				or absf(s.global_position.y - (global_position.y + TOP)) > 0.7 or (dry and not _up_on_deck(s)):
 			continue
 		var spot := free_spot(s.global_position)
 		if spot >= 0:
@@ -332,11 +375,16 @@ func _adopt() -> void:
 		for g in CARGO_GROUPS:
 			for n in get_tree().get_nodes_in_group(g):
 				if n.is_queued_for_deletion() or n.get("hauled_by") != null or not over(n.global_position, -0.1) \
-						or absf(n.global_position.y - (global_position.y + TOP)) > 0.9:
+						or absf(n.global_position.y - (global_position.y + TOP)) > 0.9 or (dry and not _up_on_deck(n)):
 					continue
 				cargo = n
 				_cargo_yaw = _deck_yaw(n)
 				return
+
+
+func _up_on_deck(n: Node3D) -> bool:
+	## On the deck, not lying on the ground it is beached on.
+	return to_local(n.global_position).y > TOP - 0.15
 
 
 func _carry() -> void:
@@ -370,7 +418,7 @@ func _physics_process(delta: float) -> void:
 	if push.length() > 0.05 and tied:
 		tied = false
 		Game.notify("You cast off.")
-	if tied:
+	if tied or hauled_by != null or beached():
 		vel = Vector3.ZERO
 	else:
 		var deep := depth_at(global_position) > 1.6
@@ -382,15 +430,14 @@ func _physics_process(delta: float) -> void:
 			vel += world.wind * WIND_PUSH / mass * delta
 		var step := Vector3(vel.x, 0, vel.z) * delta
 		if step.length() > 0.0001:
-			var ahead := global_position + step + step.normalized() * 0.8
 			if _hits_dock(global_position + step):
 				# Bumps off the piles: it can't pass under a dock.
 				if vel.length() > 0.6:
 					Sfx.play_at("hit", global_position, -8.0, 0.2)
 				vel = -vel * 0.15
-			elif depth_at(global_position + step) < draft() or depth_at(ahead) < draft():
+			elif depth_at(global_position + step) <= 0.0:
 				if not grounded and rider and vel.length() > 0.4:
-					Game.notify("The raft grounds in the shallows.")
+					Game.notify("The raft runs up on the land. Step off (E) and you can drag it (C).")
 				grounded = true
 				vel = Vector3.ZERO
 			else:
@@ -398,10 +445,10 @@ func _physics_process(delta: float) -> void:
 				global_position += step
 			if vel.length() > 0.4:
 				_yaw = lerp_angle(_yaw, atan2(-vel.x, -vel.z), minf(TURN / mass * delta, 1.0))
-	global_position.y = _water() + RIDE
+	_settle()
 	_update_bite(delta)
 	# The deck eases back to how it lists at rest.
-	var rest := rest_tilt()
+	var rest := _slope + (Vector2.ZERO if beached() else rest_tilt())
 	if bite_corner >= 0 and biter != null:
 		var c: Vector3 = CORNERS[bite_corner]
 		rest += Vector2(signf(c.x), signf(c.z)) * (0.3 if bite_missed else 0.17)
@@ -444,7 +491,9 @@ func prompt(player: Node) -> String:
 		return "Step off the raft [E]%s" % ("" if _holds_pole() else "   (hold a raft pole to move it)")
 	if player and player.hauling:
 		return ""
-	return "Board the raft [E]"
+	if beached():
+		return "Drag the raft [E]"
+	return "Board the raft [E]   Drag it [C]"
 
 
 func interact(player: Node) -> void:
@@ -455,6 +504,8 @@ func interact(player: Node) -> void:
 		return
 	if player.riding == self:
 		leave(player)
+	elif beached():
+		craft_interact(player)
 	else:
 		board(player)
 
@@ -464,7 +515,7 @@ func _holds_pole() -> bool:
 
 
 func board(player: Node3D) -> void:
-	if rider != null or player.hauling or player.grabbed_by:
+	if rider != null or hauled_by != null or player.hauling or player.grabbed_by:
 		return
 	rider = player
 	player.riding = self
@@ -537,6 +588,107 @@ func tip_in(player: Node3D) -> void:
 	Sfx.play_at("splash", at, 2.0)
 
 
+# --- Dragging it -------------------------------------------------------------------------
+
+func wants_craft() -> bool:
+	## C beside it, launched, drags it.
+	return not preview and complete() and rider == null
+
+
+func craft_interact(player: Node) -> void:
+	if player.riding != null or player.grabbed_by:
+		return
+	if biter != null:
+		Game.notify("Not with its jaws on the raft!")
+		return
+	if player.water_depth() > WADE:
+		Game.notify("You can't drag the raft while you're out of your depth.")
+		return
+	player.start_haul(self)
+
+
+func can_haul() -> bool:
+	return not preview and complete() and rider == null and biter == null
+
+
+func haul_mode() -> String:
+	return "pull"
+
+
+func haul_name() -> String:
+	return "raft"
+
+
+func haul_radius() -> float:
+	return HITCH
+
+
+func haul_yaw() -> float:
+	return 0.0
+
+
+func haul_lift() -> float:
+	return 0.0
+
+
+func haul_prompt(_player: Node) -> String:
+	return "Let go of the raft [E]"
+
+
+func haul_speed() -> float:
+	## Slow over land, slower loaded; afloat it all but tows itself.
+	var k := lerpf(0.6, 0.35, clampf(load_kg() / 300.0, 0.0, 1.0))
+	return k if beached() else maxf(k, 0.7)
+
+
+func set_hauled(by: Node3D) -> void:
+	hauled_by = by
+	vel = Vector3.ZERO
+	grounded = false
+	if by != null:
+		tied = false
+	_body.collision_layer = 0 if by != null else 1   # it never shoves who drags it
+	_outline.collision_layer = 0 if by != null else 2
+	_settle()
+	_carry()
+
+
+func haul_follow(p: Node3D) -> void:
+	## Trails behind whoever drags it. Where it can't go it stays, and holds
+	## them back at arm's length.
+	if p.water_depth() > WADE:
+		p.put_down()
+		Game.notify("It's too deep to stand: you let go of the raft.")
+		return
+	var to := p.global_position - global_position
+	to.y = 0.0
+	var d := to.length()
+	if d < 0.01:
+		return
+	var dir := to / d
+	if d > HITCH:
+		var want := p.global_position - dir * HITCH
+		if _can_drag(want, dir):
+			global_position = Vector3(want.x, global_position.y, want.z)
+			_yaw = lerp_angle(_yaw, atan2(-dir.x, -dir.z), 0.15)
+		elif d > HITCH + 0.2:
+			p.global_position = Vector3(global_position.x + dir.x * (HITCH + 0.2), p.global_position.y, global_position.z + dir.z * (HITCH + 0.2))
+			if Time.get_ticks_msec() / 1000.0 - _blocked_said > 6.0:
+				_blocked_said = Time.get_ticks_msec() / 1000.0
+				Game.notify("The raft won't go that way: it's too steep, or something is in the way.")
+	_settle()
+
+
+func _can_drag(at: Vector3, dir: Vector3) -> bool:
+	if _hits_dock(at):
+		return false
+	for h in Game.houses:
+		if is_instance_valid(h) and not h.preview and h.covers(at, 0.6) and not h.covers(global_position, 0.6):
+			return false
+	var rise := _surface(at + dir * 0.5) - _surface(at)
+	return not is_finite(rise) or absf(rise) / 0.5 <= STEEP
+
+
 # --- Bites -------------------------------------------------------------------------------------
 
 func corner_global(i: int) -> Vector3:
@@ -545,14 +697,33 @@ func corner_global(i: int) -> Vector3:
 	return g
 
 
+func can_be_bitten() -> bool:
+	## Whether a bite may begin out here, now: not within BITE_GAP of the last.
+	if rider == null or tied or grounded or bite_cd > 0.0 or bite_corner >= 0 or not Game.hostile():
+		return false
+	if Game.safe(global_position) or depth_at(global_position) < BITE_DEPTH:
+		return false
+	return not (world and float(world.get("_frenzy_left")) > 0.0)  # a baitbox off the side has them all busy
+
+
+func nearest_corner(p: Vector3) -> int:
+	var best := 0
+	for i in CORNERS.size():
+		if corner_global(i).distance_squared_to(p) < corner_global(best).distance_squared_to(p):
+			best = i
+	return best
+
+
+func call_off_bite(c: Node3D) -> void:
+	## The one that was coming up for a corner gave it up.
+	if bite_from == c and biter == null:
+		end_bite(false)
+
+
 func bite_chance() -> float:
 	## The chance a second of a bite beginning, out here, now.
-	if rider == null or tied or grounded or bite_cd > 0.0 or bite_corner >= 0 or not Game.hostile():
+	if not can_be_bitten():
 		return 0.0
-	if Game.safe(global_position) or depth_at(global_position) < BITE_DEPTH:
-		return 0.0
-	if world and float(world.get("_frenzy_left")) > 0.0:
-		return 0.0  # a baitbox off the side has them all busy
 	var c: float = BITE_RATE[1 if Game.is_night() else 0]
 	if Game.inventory.count("raw_meat") > 0 or rider.vitals.bleeding():
 		c *= 1.5
@@ -608,8 +779,9 @@ func _update_bite(delta: float) -> void:
 		b.attack_now(p)
 
 
-func warn_bite(corner: int) -> void:
+func warn_bite(corner: int, from: Node3D = null) -> void:
 	bite_corner = corner
+	bite_from = from
 	biter = null
 	bite_missed = false
 	bite_t = BITE_WARN
@@ -623,7 +795,10 @@ func _bite() -> void:
 	## that was following unseen.
 	var at := corner_global(bite_corner)
 	var b: Node3D = null
-	for c in Game.creatures:
+	if bite_from != null and is_instance_valid(bite_from) and not bite_from.dead and bite_from.state == "feint":
+		b = bite_from
+	bite_from = null
+	for c in Game.creatures if b == null else []:
 		if is_instance_valid(c) and not c.dead and c.def.behavior in ["ambusher", "lurker"] and c.state in ["hide", "lurk"] \
 				and c.global_position.distance_to(at) < 45.0 and (b == null or c.global_position.distance_to(at) < b.global_position.distance_to(at)):
 			b = c
@@ -657,6 +832,7 @@ func bite_hit(c: Node3D) -> void:
 func end_bite(struck: bool) -> void:
 	var b := biter
 	biter = null
+	bite_from = null
 	bite_corner = -1
 	bite_missed = false
 	bite_cd = BITE_GAP
@@ -706,11 +882,15 @@ func to_dict() -> Dictionary:
 	var d := super()
 	d["yaw"] = _yaw
 	d["tied"] = tied
+	d["tilt"] = [tilt.x, tilt.y]   # what lies on its deck was saved where it leans
 	return d
 
 
 func from_dict(d: Dictionary) -> void:
 	super(d)
 	_yaw = float(d.get("yaw", 0.0))
-	rotation = Vector3(0, _yaw, 0)
 	tied = bool(d.get("tied", true))
+	var t = d.get("tilt", [])
+	if t is Array and t.size() == 2:
+		tilt = Vector2(float(t[0]), float(t[1])).limit_length(1.0)
+	rotation = Vector3(tilt.y, _yaw, -tilt.x)

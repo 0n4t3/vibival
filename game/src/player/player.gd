@@ -1513,7 +1513,7 @@ func start_haul(c: Node3D) -> void:
 	c.set_hauled(self)
 	_hold_haul()
 	Sfx.play("pickup", -4.0)
-	if Game.hints_seen.get("haul", false) == false and not c.is_in_group("workbenches"):
+	if Game.hints_seen.get("haul", false) == false and not c.is_in_group("workbenches") and not c.is_in_group("rafts"):
 		Game.hints_seen["haul"] = true
 		Game.notify("%s it. Put it down with Q or E; kneel beside it (C) to %s it." % ["Dragging" if c.haul_mode() == "drag" else "Carrying",
 				"butcher" if "species" in c else "work"])
@@ -1538,7 +1538,7 @@ func put_down() -> void:
 	elif cart:
 		c.global_position = cart.cargo_point()
 		c.set_meta("cart_load", true)
-	elif c and is_instance_valid(c):
+	elif c and is_instance_valid(c) and not c.is_in_group("rafts"):
 		_keep_on_floor(c)  # first, so a workbench's room is checked where it will stand
 	if c and is_instance_valid(c) and c.has_method("can_put_down") and not c.can_put_down():
 		return  # a workbench needs room to stand
@@ -1804,8 +1804,9 @@ func hurt(amount: float, from: Vector3, dirt := 0.3, source := "", deep := 1.0, 
 				shake(0.1)
 				return got
 	if from != Vector3.ZERO and hauling and is_instance_valid(hauling) and hauling.haul_mode() == "pull":
+		var what: String = hauling.haul_name()
 		put_down()
-		Game.notify("You let go of the handcart.")
+		Game.notify("You let go of the %s." % what)
 	stop_pressure()
 	if from != Vector3.ZERO and amount >= 3.0:
 		vitals.reopen()

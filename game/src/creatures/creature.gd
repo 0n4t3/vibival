@@ -8,6 +8,9 @@ const Guts := preload("res://src/world/guts.gd")
 
 const LURE_RADIUS := 12.0  # how far a splash draws an amphibian
 const STALK_RANGE := 30.0  # a basking Uranocentrodon creeps toward a player this close
+const FEINT_BITE := 0.5    # chance that one diving under a raft comes up biting its corner
+const FEINT_TIME := 4.0    # it makes for the raft at most this long before it sinks away
+const DIVE_TIME := 12.0    # one fleeing a blow from a raft swims at most this long
 const SNATCH_RANGE := 12.0 # a Meganeura spots small prey this far away
 const FORAGE_RANGE := 9.0  # a scavenger goes after small prey this close
 const HURT_CLEAR := 30.0   # a badly hurt animal (`flees_at`) runs until this far from the player
@@ -413,6 +416,7 @@ var _ripple_t := 0.0
 var hooked_by: Node = null       # a fish: the line it is on (fishing.gd)
 var out_of_water := 0.0          # a fish: seconds it has been on land
 var _raft: Node3D = null         # big amphibians: the raft whose corner it has in its jaws (raft.gd)
+var _feint_bite := false         # diving under that raft to bite it
 var _raft_corner := 0
 var snared: Node3D = null        # caught in a snare (trap.gd): it can't get away
 var staggered := 0.0             # seconds left reeling from a blow (see STAGGER_TIME)
@@ -1359,6 +1363,9 @@ func _behave(delta: float) -> void:
 	if state == "raft_bite":
 		_hold_raft_bite(delta)
 		return
+	if state in ["feint", "flee_under"] and def.behavior in WATER_PREDATORS:
+		_think_dive(dist, delta)
+		return
 	# A debug world can make every animal leave the player alone. Nothing
 	# comes for you in a house, on a finished dock or in an island's safe
 	# water; out on a raft the danger is a bite on its corner (raft.gd).
@@ -1821,6 +1828,162 @@ func _hold_raft_bite(delta: float) -> void:
 	_update_ripples(delta)
 
 
+# --- Round a raft -----------------------------------------------------------------------
+#
+# Nobody aboard a raft can be seized, so a water predator that stayed put there
+# could be hit for nothing. A basking one creeps up as it would on anyone, but
+# at striking distance it makes for the raft and goes under ("feint"): now and
+# then it comes up biting a corner, otherwise it is gone. One hit from a raft
+# swims off under water ("flee_under").
+
+func _raft_quarry() -> Node3D:
+	## The player, out on a raft where a water predator would go for them.
+	var p: Node3D = Game.player if is_instance_valid(Game.player) else null
+	if p == null or p.get("riding") == null or not is_instance_valid(p.riding) or p.vitals.dead \
+			or not Game.hostile() or Game.safe(p.global_position) or Game.dock_keeps_out(p.global_position):
+		return null
+	return p
+
+
+func start_feint(p: Node3D) -> void:
+	_drop_meal()
+	state = "feint"
+	_state_t = FEINT_TIME
+	_raft = p.riding
+	_feint_bite = false
+	_body.visible = true
+	Sfx.play_at("splash", global_position, 0.0, 0.2)
+
+
+func dive_from(p: Node3D) -> void:
+	## Off to deep water away from p, under the surface, to settle there.
+	if state == "grab" or dead:
+		return
+	var spot := _dive_spot(p.global_position)
+	if not spot.is_finite():
+		if mode == "land":
+			flee_from(p)  # no deep water near: it makes off over the land
+			return
+		spot = water_home
+	if drawn:
+		drawn = false
+		bait = null
+		_linger = 0.0
+	_drop_meal()
+	_frenzy = 0.0
+	_approach = 0.0
+	_provoked = 0.0
+	_raft = null
+	_victim = null
+	_calm = maxf(_calm, 30.0)
+	if mode != "land" or def.behavior == "ambusher":
+		mode = "hide" if def.behavior == "ambusher" else "lurk"
+	else:
+		mode = "lurk"  # it takes to the water
+	state = "flee_under"
+	_state_t = DIVE_TIME
+	_target = spot
+	_home_path_state = ""
+	_stall_to = Vector3.INF
+	Sfx.play_at("splash", global_position, 2.0)
+
+
+func _drop_meal() -> void:
+	## Lets go of whatever it was eating or hauling off.
+	if def.behavior == "lurker":
+		_stop_feeding_guts()
+	elif _prey != null and is_instance_valid(_prey) and _prey.get("carried_by") == self:
+		_prey.carried_by = null
+	_prey = null
+
+
+func _dive_spot(from: Vector3) -> Vector3:
+	## Deep water to swim off to, as straight away from `from` as there is
+	## (INF if none is near).
+	var away := global_position - from
+	var base := atan2(away.x, away.z) if Vector2(away.x, away.z).length() > 0.1 else heading
+	var wet := _wet(global_position.x, global_position.z)
+	for off in [0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.1, -2.1]:
+		for r in [26.0, 18.0, 12.0]:
+			var q: Vector3 = global_position + Vector3(sin(base + off), 0, cos(base + off)) * r
+			if _ground(q.x, q.z) < -0.9 and _wet(q.x, q.z) and (not wet or _water_line(global_position, q)):
+				return Vector3(q.x, 0.0, q.z)
+	return Vector3.INF
+
+
+func _think_dive(dist: float, delta: float) -> void:
+	_calm = maxf(_calm - delta, 0.0)
+	var goal := _target
+	var spd: float = maxf(def.run * 0.6, 4.0)
+	if state == "feint":
+		var p := _raft_quarry()
+		if p == null or p.riding != _raft:
+			if _feint_bite and is_instance_valid(_raft):
+				_raft.call_off_bite(self)
+			_settle_here()
+			return
+		if _feint_bite:
+			# Under the corner it is about to take.
+			if _raft.bite_from != self:
+				dive_from(p)
+				return
+			goal = _raft.corner_global(_raft.bite_corner)
+		else:
+			goal = p.global_position
+			spd = 3.5
+			var sinking := _wet(global_position.x, global_position.z) and _ground(global_position.x, global_position.z) < -0.3
+			# Still up on the bank that close, it turns tail before it can be hit.
+			if submerged or _state_t <= 0.0 or (dist < float(def.strike) - 0.5 and not sinking):
+				var roll: float = _raft.next_bite if _raft.next_bite >= 0.0 else _rng.randf()
+				if submerged and _raft.can_be_bitten() and roll < FEINT_BITE:
+					_raft.next_bite = -1.0
+					_feint_bite = true
+					_raft.warn_bite(_raft.nearest_corner(global_position), self)
+				else:
+					dive_from(p)
+				return
+	else:
+		goal = _home_route(_target)
+		if _state_t <= 0.0 or _stalled(goal, delta) \
+				or Vector2(global_position.x - _target.x, global_position.z - _target.z).length() < 1.5:
+			_settle_here()
+			return
+	_body.rotation.z = lerpf(_body.rotation.z, 0.0, minf(delta * 4.0, 1.0))
+	_steer(goal, spd, delta)
+	_gape = lerpf(_gape, 0.0, minf(delta * 3.0, 1.0))
+	if _jaw:
+		_jaw.rotation.x = -_gape * 0.9
+	# Over any water it goes right under; on the bank it runs for it.
+	var h := _ground(global_position.x, global_position.z)
+	var under := _wet(global_position.x, global_position.z) and h < -0.3
+	position.y = lerpf(position.y, h - 1.3 if under else maxf(h, -0.4), minf(delta * (5.0 if under else 8.0), 1.0))
+	submerged = under and position.y < h - 0.25
+	_body.visible = not under or position.y > h - 1.0
+	if dist < 70.0:
+		_animate(spd, delta)
+		_update_ripples(delta)
+
+
+func _settle_here() -> void:
+	## Where it has swum to is where it lives now; from dry land it goes back
+	## to its water.
+	_raft = null
+	_feint_bite = false
+	var h := _ground(global_position.x, global_position.z)
+	var under := h < -0.3 and _wet(global_position.x, global_position.z)
+	if def.behavior == "ambusher":
+		mode = "hide"
+		home = Vector3(global_position.x, h, global_position.z) if under else water_home
+		if h < -0.9:
+			water_home = home
+		state = "hide" if under else "return"
+	else:
+		mode = "lurk"
+		if h < -0.9:
+			water_home = Vector3(global_position.x, 0.0, global_position.z)
+		state = "lurk" if under else "retreat"
+
+
 func attack_now(player: Node3D) -> void:
 	## Seize the player immediately (an attack while they sleep).
 	_face(player.global_position, 1.0)
@@ -2144,6 +2307,10 @@ func _think_ambusher(player: Node3D, dist: float, delta: float) -> void:
 	_provoked = maxf(_provoked - delta, 0.0)
 	var spd := 0.0
 	var goal := global_position
+	var rider := _raft_quarry() if player == null and mode == "bask" else null
+	if rider != null and state == "return" and dist < float(def.strike) + 1.0:
+		start_feint(rider)  # on its way back to its spot
+		return
 	match state:
 		"lunge":
 			# Erupts at a splash and snaps at it, then buries itself there.
@@ -2164,6 +2331,11 @@ func _think_ambusher(player: Node3D, dist: float, delta: float) -> void:
 				mode = "hide"
 				home = water_home
 				state = "return"
+			elif state == "bask" and rider != null and dist < STALK_RANGE:
+				if dist < float(def.strike) + 1.0:
+					start_feint(rider)
+				else:
+					state = "stalk"
 			elif _calm <= 0.0:
 				_look_for_quarry(player, dist, delta)
 				if state == "bask" and player != null and dist < STALK_RANGE and player.grabbed_by == null and not player.vitals.dead \
@@ -2206,7 +2378,17 @@ func _think_ambusher(player: Node3D, dist: float, delta: float) -> void:
 			# Basking, it has noticed you and creeps nearer, low and slow, until
 			# you are in reach. It will not climb onto high ground or stray far
 			# from its water.
-			if Game.is_night() or player == null or player.vitals.dead or player.grabbed_by != null \
+			if rider != null and not Game.is_night() and dist <= STALK_RANGE * 1.3:
+				# Out on a raft: nearer, then under (see "Round a raft").
+				if dist < float(def.strike) + 1.0:
+					start_feint(rider)
+				elif Vector2(global_position.x - water_home.x, global_position.z - water_home.z).length() < def.leash * 1.5 \
+						or global_position.distance_to(rider.global_position) > water_home.distance_to(rider.global_position):
+					goal = rider.global_position
+					spd = def.speed * 1.4
+				else:
+					_face(rider.global_position, delta)
+			elif Game.is_night() or player == null or player.vitals.dead or player.grabbed_by != null \
 					or dist > STALK_RANGE * 1.3:
 				state = "return"
 			else:
@@ -3104,6 +3286,10 @@ func take_damage(amount: float, attacker: Node3D, stagger := 1) -> void:
 	if hp <= 0.0:
 		_die(attacker)
 		return
+	if def.behavior in WATER_PREDATORS and attacker != null and attacker == Game.player and attacker.get("riding") != null and state != "grab":
+		dive_from(attacker)  # it can't get at anyone on a raft: it makes off
+		Sfx.play_at(def.get("sound", "hiss"), global_position, 0.0, 0.2)
+		return
 	if let_go:
 		return  # it sinks away rather than turning on you
 	match def.behavior:
@@ -3141,7 +3327,7 @@ func unaware() -> bool:
 	## Hasn't noticed the player: wandering, grazing, feeding, basking or a
 	## hunter not yet after you, and not angry (a surprise thrust, C7).
 	if dead or _anger > 0.0 or state in ["chase", "attack", "flee", "retreat", "stagger", "charge",
-			"grab", "recoil", "strike", "pursue", "lunge", "stalk", "approach"]:
+			"grab", "recoil", "strike", "pursue", "lunge", "stalk", "approach", "feint", "flee_under"]:
 		return false
 	# Close enough to notice you (half as far if you sneak), it has.
 	var p: Node3D = Game.player if is_instance_valid(Game.player) else null

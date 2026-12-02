@@ -44,8 +44,8 @@ then launch it.
 **Poling.** Split a stripped Calamites log into 2 **Calamites Poles** (kneel
 at it, C). Step onto the raft and press E to board. Holding a pole, the
 movement keys push the raft along, at any depth. It is slow, keeps drifting
-once it is moving, and the wind pushes it. It rides very high, so it floats
-in all but the barest shallows; where it grounds, step off and wade. Step off
+once it is moving, and the wind pushes it. It floats on any water, however
+shallow and however loaded; only dry land stops it. Step off
 next to a finished dock and it ties up there. It can't be poled in under a
 dock: it bumps off the piles.
 
@@ -56,12 +56,19 @@ dock: it bumps off the piles.
 | Copper-Shod Pole | A pole and a copper pole shoe, by hand | Hard |
 | Iron-Shod Pole | A pole and an iron pole shoe, by hand | The best |
 
+**Dragging.** Stand beside a finished raft and press C to take hold of it
+(on land, E does too). It trails behind you over the ground, with everything
+on it, and floats again as soon as there is water under it. A heavy load
+makes it slower. Let go with E or Q. Cliffs, houses and docks stop it, and you
+let go if something hits you or you get out of your depth. On land it lies
+where you leave it; drag it back into the water to board it.
+
 **Cargo.** A raft has no hold. Sacks set down on it (Use) are lashed to its
 four corners and ride with it, and one hauled thing (a log, a pot, an anvil
 stone, a meteorite) rides in the middle. Carry it to the raft and set it down
 on the deck or just off its edge, before you board. You can't carry anything
 in your arms while aboard, so step off to load or unload. Weight slows the
-raft and makes it ride lower, and a load packed to one side makes it list.
+raft, and a load packed to one side makes it list.
 
 **Bites.** Out on deep, open water a big amphibian may clamp its jaws on a
 corner. You'll see ripples first, then the corner dips. You have a few
@@ -70,6 +77,11 @@ it drags the corner under and tips you in, then one last, shorter chance.
 Bites never damage the raft, never happen within a finished dock's or an
 island's safe water, and never come twice within 20 seconds. Night is
 riskier than day.
+
+A Uranocentrodon basking on the bank creeps toward a raft as it would toward
+you. Once it is in striking distance it dives. Usually that is the last you see
+of it, but if the raft hasn't been bitten lately it may come up on a corner. Any
+big amphibian you hit from the raft swims off.
 
 ## The rocky islands
 
@@ -96,7 +108,7 @@ island and the water round it are safe. On them you find:
 ### Charcoal
 
 A **Charcoal Clamp** is 10 firewood and 4 clay, built by hand where you
-kneel (you need a shovel or mattock). Light it with an ember or a lit torch (E). It
+kneel (you need a shovel or mattock). Light it with an ember, a lit torch, a fire striker or a bow drill in your bag (E). It
 smoulders for a day, then a shovel or mattock breaks it open for 8 to 12 **Charcoal**.
 Opened early, some of the wood is still only charred sticks. Charcoal burns
 hot and long: the furnace needs it, and in a campfire it outlasts wood.
@@ -124,7 +136,7 @@ there, so you look in to watch it.
   platter, fired) and wash the grit away: **Copper Grains**, ready for a
   mould.
 - **Copper ore**: crush it on an anvil with a copper hammer (a river stone
-  won't do), wash two crushed ores into one **Sifted Copper Ore**, then smelt
+  won't do), wash each crushed ore into one **Sifted Copper Ore**, then smelt
   two sifted ores with 2 charcoal at the furnace: **Smelted Copper**.
 
 Your first copper has to come from native copper, since crushing ore needs a
