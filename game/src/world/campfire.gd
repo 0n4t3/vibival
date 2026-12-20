@@ -347,6 +347,8 @@ func prompt(_player: Node) -> String:
 		return "Light the torch [E]   (%s)" % status
 	if held == "torch_lit" and not lit and fuel > 0.0:
 		return "Light the fire with the torch [E]   (%s)" % status
+	if Items.lantern_is_lit(held) and not lit and fuel > 0.0:
+		return "Light the fire from the lantern [E]   (%s)" % status
 	if held == "ember" and not lit and coals <= 0.0:
 		if fuel <= 0.0:
 			return "Add fuel before you set the ember in it   (%s)" % status
@@ -365,7 +367,7 @@ func prompt(_player: Node) -> String:
 	if glowing():
 		return "Take an ember [E]   (%s: too low to cook on; add fuel to blow them back to flame)" % status
 	if not lit:
-		return "Light fire [E]   (needs an ember, a bow drill or a lit torch)" if fuel > 0.0 else "Add fuel first   (unlit)"
+		return "Light fire [E]   (needs an ember, a bow drill, a lit torch or a lantern)" if fuel > 0.0 else "Add fuel first   (unlit)"
 	return "%s   (%s)" % [_name(), status]
 
 
@@ -382,7 +384,7 @@ func interact(_player: Node) -> void:
 		inv.add("torch_lit", 1, 0.0, true)
 		Sfx.play("fire_start", -8.0)
 		Game.notify("The torch catches.")
-	elif held == "torch_lit" and not lit and fuel > 0.0:
+	elif (held == "torch_lit" or Items.lantern_is_lit(held)) and not lit and fuel > 0.0:
 		_light_up()
 	elif held == "ember" and not lit and ember <= 0.0 and coals <= 0.0:
 		if fuel <= 0.0:
@@ -427,7 +429,7 @@ func interact(_player: Node) -> void:
 		if fuel <= 0.0:
 			Game.notify("The fire needs fuel: sticks, fronds or tinder.")
 		elif not inv.has_tag("fire"):
-			Game.notify("You need an ember to light a fire: take one from glowing coals or a burning stump. (A bow drill, fire striker or a lit torch works too.)")
+			Game.notify("You need an ember to light a fire: take one from glowing coals or a burning stump. (A bow drill, fire striker, lit torch or lit lantern works too.)")
 		else:
 			inv.spark()
 			_light_up()

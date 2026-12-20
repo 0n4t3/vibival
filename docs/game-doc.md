@@ -379,7 +379,11 @@ The important ones:
   (too big for the bag: lives in the world and is carried in your arms; the
   logs as `wood_log.gd`, `soup_pot` and `soup_pot_unfired` as `soup_pot.gd`).
   A recipe whose output has `carry` is left in the world beside the bench
-  (`work_spot._finish` → `swamp.add_carried`).
+  (`work_spot._finish` → `swamp.add_carried`), on the first of three spots
+  round it that is dry ground (`_dry_spot`: right, left, in front), else the
+  first. A barrel being made is drawn by `_barrel_work` (0.6 size, like the
+  fish trap): 2 steps sawing staves, 4 standing 14 of them, 2 hoops, a sealed
+  one's 2 for the lid, 2 waxing (`_barrel_stage` maps paced steps onto these).
 - `place` (placeable kind), `throw`, `hold` / `empty` (water containers),
   `treat` (`clean`, `alcohol`, `bandage`, `wax`), `light` (a held light, range in m),
   `splat` (guts: thrown or dropped, it becomes a guts pile on land, or a
@@ -445,7 +449,7 @@ game time when ready again).
 | tree_fern | 1–2 fronds, 1–2 fiber | 3 |
 | seed_fern | 2–4 seeds, 0–1 frond (dug up: 4 fern_root, + its seeds if ripe) | 5 (dug up: never) |
 | planted_seed_fern | 1–2 seeds (dug up: 2 fern_root, + its seeds if ripe) | 5, or 2.5 fed within a day (dug up: never) |
-| rotting_log | 1–3 grubs, 1–2 tinder, 0–2 sticks | 1.5–2.5 |
+| rotting_log | 1–3 grubs, 1–2 tinder, 0–2 sticks (hacked apart: 2 sticks, 1 tinder, + 1 grub if unsearched) | 1.5–2.5 (hacked apart: never) |
 | clay_bank | 2–4 clay | 1.5–2.5 |
 
 `regrow` in `KINDS` is a `[min, max]` range in days; `regrow_time()` rolls it.
@@ -459,6 +463,11 @@ skips a taken uid, after the chunk's rolls so nothing else moves.
 "seed_fern" (see Farming); `fern_spores` (not food, don't spoil) have
 `plant` "fern", growing for the same `GROW_DAYS` into a `planted_fern`,
 which grows back like a planted seed fern (5 days, 2.5 fed).
+The rotting log has `dig` too, with `dig_tags` ["chop"] (what `dug_by()`
+returns; plants take ["chop", "dig"]), so only an axe (or the stone mattock,
+slowly) hacks it apart, in `dig_hits` 4: `dig` 2 sticks and 1 tinder,
+`dig_ready` 1 grub, `dig_words` for its messages, then `Game.taken` as for a
+plant. Its prompt keeps "Search log [E]" with the axe's offer beside it.
 The decorative ferns and horsetails (`DECOR` "fern" and "horsetail", ground
 cover with no collision) can be torn out with a mattock for nothing: a swing
 whose ray meets the ground (within 0.6 m of `ground_height`) and no dig or
@@ -968,6 +977,13 @@ s to the boil, which cleans `dirty` water; `COOL_TIME` 180 s to cool;
   down vessel not under a roof (`Game.sheltered`) a serving of clean water
   every `RAIN_EVERY` (60 s), never past `CAP` and at most `RAIN_DAY_CAP` (2)
   servings a game day (`rain_day`, `rain_today`, saved); swamp water stays dirty.
+- The swamp's water is one transparent plane at `Terrain.WATER`, so an open
+  vessel standing in the shallows would show it inside, empty, as a high water
+  level. `_mouth`, a disc just under the rim (0.85 m on a barrel,
+  `VESSEL_H - 0.01` on a crock; hidden when sealed), uses Assets
+  `"water_mask"`: a shader that writes only depth, at
+  `RENDER_PRIORITY_MIN` so it draws before the water. The vessel's own liquid
+  (opaque) still shows.
 - Drawing clean water: E with an empty pot, canteen or flask
   (`WATER_DRAWS`) takes one serving into it (`pot_clean`, `canteen_clean_1`,
   `flask_clean_1`) when `water_drawable()`: only clean water in it, no food,
@@ -1075,9 +1091,10 @@ a house's fireplace it is `Assets.hearth_pot` instead (no tripod).
 - **Firing**: `advance(dt, lit_s)` adds lit seconds to `fired`; at
   `FIRE_TIME` (200 s) `soup_pot_unfired` becomes `soup_pot`. Unfired pots
   refuse water.
-- **Rain**: `catch_rain(dt)` (from `swamp._update_weather`) adds
-  `dt / RAIN_EVERY` (60 s) servings of clean water to a fired, set-down pot
-  not under a roof, never past `capacity()` and at most `RAIN_DAY_CAP` (2)
+- **Rain**: `catch_rain(dt)` (from `swamp._update_weather`) counts `_rain_t`
+  and adds a whole serving of clean water every `RAIN_EVERY` (60 s) to a
+  fired, set-down pot not under a roof (never a trickle: any water in an empty
+  pot would fill a whole pot or canteen dipped in it), never past `capacity()` and at most `RAIN_DAY_CAP` (2)
   servings a game day (`rain_day`, `rain_caught`, saved); it thins soup, and
   swamp water stays dirty.
 - **Contents**: `water` (servings of liquid, up to `SERVINGS` 16), `dirty`,
@@ -1412,7 +1429,10 @@ axe (none yet). Trees stand `SINK` (0.2 m) into the ground.
   `"bark_<kind>"`: a triplanar detail texture from `detail_textures`
   (diamond leaf cushions, ribs with leaf scars, fine ribs, fibres; texture X
   runs along the log). `stack_near` and `settle_log` match the kind, so each
-  tree's logs pile apart. The item meshes (`item_log`...) are calamites logs.
+  tree's logs pile apart. `stack_near` measures `Stack.REACH` (1.5 m) from
+  the pile's footprint (`Stack.reach_to`, its collision box across the
+  ground), not its middle: a full row of five Sigillaria logs is over 4 m
+  wide. The item meshes (`item_log`...) are calamites logs.
 - **Logs** (`wood_log.gd`, group "logs", layer 2): E calls
   `player.start_haul(log)`. Hauling works for anything with `can_haul`,
   `haul_mode`, `haul_name`, `haul_radius`, `haul_yaw`, `haul_lift` and
@@ -1911,7 +1931,7 @@ copper hammer and its head use the `hammer` / `hammer_head` shapes
 ### Copper
 
 - **Clamp** (`charcoal_clamp`, `build` "clamp": 10 firewood, 4 clay, a `dig`
-  tool): lit with an ember, a lit torch, a fire striker or a carried bow drill, it burns `BURN` (1440 s), then a
+  tool): lit with an ember, a lit torch or lantern, a fire striker or a carried bow drill, it burns `BURN` (1440 s), smoking only while it does (`_smoking`), then a
   mattock opens it for 8–12 charcoal (early: some charred sticks; unlit: the
   firewood back). Saved as `"clamps"`.
 - **Furnace** (`furnace`, `build` "furnace": the 8-stone ring, a `dig`
@@ -2207,7 +2227,7 @@ copper hammer and its head use the `hammer` / `hammer_head` shapes
   | `meat` | | 0.5 | `creature.meat_cuts()`: `drops.raw_meat` (or its `meat`) of `size` medium and large, floored, at least 1; used for `cuts_left` and the skinned body's shrink |
   | `eog_inland` | false | | `swamp._spawn_amphibians` rolls "shore" (70%) or "water" instead of bank/water/inland; `amphibian_spot("shore")` is "bank" with ground below -0.9 within 14 m |
   | `eog_drawn` | false | | `swamp.draw_to_guts(pile, "eogyrinus")` returns null |
-  | `light` | 3.0 | | `Items.life("torch_lit")` (the decay `Inventory.tick`, `freshness` and `pickup.gd` use), `hung_lamp._process` and `player._update_lamp` (fuel burns at 1/3), `campfire._process` (fuel used at 1/3 while `burn_t` counts real seconds) |
+  | `light` | 3.0 | | `Items.life("torch_lit")` (the decay `Inventory.tick`, `freshness` and `pickup.gd` use), `hung_lamp._process` and `player._update_lamp` (a lit lantern's fuel burns at 1/3, anywhere in the bag, from the `burn_at` time in its data, so time spent stored or dropped counts too), `campfire._process` (fuel used at 1/3 while `burn_t` counts real seconds) |
   | `bow_drill_cordage` | true | | the recipe with `"difficulty": "bow_drill_cordage"` (2 sticks + 1 cordage, hand tier, no `known_by`) is in `Items.recipes_for` and `Game.knows_recipe` only where `Items.level_has(r)` |
 
 - **Permadeath**: `swamp._on_player_died` with `Game.permadeath` calls

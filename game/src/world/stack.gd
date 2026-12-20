@@ -9,7 +9,7 @@ extends StaticBody3D
 const WoodLog := preload("res://src/world/wood_log.gd")
 
 const SHOWN := 12
-const REACH := 1.5   # how close to a pile a dropped item joins it
+const REACH := 1.5   # how close to a pile's edge a dropped item joins it
 
 var item_id := ""
 var count := 0
@@ -36,6 +36,20 @@ func _ready() -> void:
 	_body = Node3D.new()
 	add_child(_body)
 	rebuild()
+
+
+func reach_to(p: Vector3) -> float:
+	## How far p is from the pile across the ground: from the edge of what it
+	## covers, so a wide pile of thick logs takes another however big it is.
+	var flat := Vector2(global_position.x - p.x, global_position.z - p.z).length()
+	if _shape == null or not is_inside_tree():
+		return flat
+	var l := to_local(p)
+	var half: Vector3 = (_shape.shape as BoxShape3D).size * 0.5
+	var c := _shape.position
+	var dx := maxf(absf(l.x - c.x) - half.x, 0.0)
+	var dz := maxf(absf(l.z - c.z) - half.z, 0.0)
+	return minf(flat, Vector2(dx, dz).length())
 
 
 func carried() -> bool:

@@ -1,17 +1,13 @@
 extends StaticBody3D
 ## A wooden table or chair (group "furniture"): carried in your arms, set down
-## on dry ground or a house floor. It only looks good; three blows from an axe,
-## shovel or mattock knock a set-down one loose so it can be carried again.
+## on dry ground or a house floor. It only looks good, and can be picked up
+## and moved again at any time.
 
 const Terrain := preload("res://src/world/terrain.gd")
-
-const BLOWS := 3
 
 var item_id := "wooden_table"
 var world: Node = null
 var hauled_by: Node3D = null
-var loose := true      # can be lifted; set down, it stays until knocked loose
-var _hits := 0
 var _shape: CollisionShape3D
 
 
@@ -42,37 +38,16 @@ func _box_size() -> Vector3:
 
 
 func prompt(_player: Node) -> String:
-	if loose:
-		return "Pick up the %s [E]" % haul_name()
-	return "%s   (three blows with an axe, shovel or mattock knock it loose)" % Items.item_name(item_id)
+	return "Pick up the %s to move it [E]" % haul_name()
 
 
 func interact(player: Node) -> void:
-	if loose:
+	if hauled_by == null:
 		player.start_haul(self)
 
 
-func axe_hit() -> void:
-	_hit()
-
-
-func break_apart() -> void:
-	_hit()
-
-
-func _hit() -> void:
-	if loose:
-		return
-	_hits += 1
-	Sfx.play_at("hit", global_position, -6.0)
-	if _hits >= BLOWS:
-		_hits = 0
-		loose = true
-		Game.notify("The %s comes loose. You can carry it now." % haul_name())
-
-
 func can_haul() -> bool:
-	return loose or hauled_by != null
+	return true
 
 
 func haul_mode() -> String:
@@ -108,7 +83,6 @@ func set_hauled(by: Node3D) -> void:
 	hauled_by = by
 	_shape.disabled = by != null
 	if by == null:
-		loose = has_meta("cart_load")
 		rotation = Vector3(0, rotation.y, 0)
 		if world:
 			global_position.y = world.floor_height(global_position)
@@ -116,9 +90,8 @@ func set_hauled(by: Node3D) -> void:
 
 func to_dict() -> Dictionary:
 	var p := global_position
-	return {"id": item_id, "pos": [p.x, p.y, p.z], "yaw": rotation.y, "loose": loose}
+	return {"id": item_id, "pos": [p.x, p.y, p.z], "yaw": rotation.y}
 
 
 func from_dict(d: Dictionary) -> void:
 	rotation.y = float(d.get("yaw", 0.0))
-	loose = bool(d.get("loose", false))

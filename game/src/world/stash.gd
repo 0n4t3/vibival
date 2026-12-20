@@ -5,6 +5,7 @@ extends StaticBody3D
 ## things in and out; once it is empty it can be picked up again, as the same
 ## sack.
 
+const Footprint := preload("res://src/world/footprint.gd")
 const Inventory := preload("res://src/core/inventory.gd")
 const TICK := 1.0
 
@@ -63,8 +64,20 @@ func _process(delta: float) -> void:
 		_tick_t = 0.0
 
 
-func prompt(_player: Node) -> String:
-	return "Open %s (%.1f / %d kg) [E]" % [Items.item_name(sack_id).to_lower(), inv.weight(), capacity()]
+func prompt(player: Node) -> String:
+	## The key tags ([E], [Right-click]) become whatever is bound (Settings.hint).
+	var open := "Open %s (%.1f / %d kg) [E]" % [Items.item_name(sack_id).to_lower(), inv.weight(), capacity()]
+	if not crate() or hauled_by != null:
+		return open
+	for c in get_tree().get_nodes_in_group("handcarts"):
+		if self in c.cargo:
+			return open + "   ·   Lift it off the cart [Right-click]"
+	if is_empty():
+		return open + "   ·   Pick it up to carry [Right-click]"
+	var w: Node = player.world if player else null
+	if w and w.has_method("cart_near") and w.cart_near(global_position, 3.0) != null:
+		return open + "   ·   Load it onto the handcart [Right-click]"
+	return open + "   ·   Empty it to carry it, or bring a handcart"
 
 
 func interact(player: Node) -> void:
@@ -89,10 +102,13 @@ func use_interact(player: Node) -> void:
 		if self in c.cargo:
 			on = c
 	if on:
-		on.cargo.erase(self)
-		on._yaws.resize(on.cargo.size())
-		global_position = on.to_global(Vector3(1.3, 0, 0.1))
-		global_position.y = w.floor_height(global_position)
+		var i: int = on.cargo.find(self)
+		on.cargo.remove_at(i)
+		on._yaws.remove_at(i)
+		var at: Vector3 = on.to_global(Vector3(1.3, 0, 0.1))
+		at.y = w.floor_height(at)
+		rotation = Vector3(0, rotation.y, 0)
+		global_position = Footprint.clear_spot(w, self, at)
 		return
 	if is_empty():
 		player.start_haul(self)

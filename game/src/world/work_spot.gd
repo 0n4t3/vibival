@@ -34,6 +34,7 @@ extends Node3D
 ## Local space: +Z points back toward the kneeling player, Y is up from the
 ## ground under the spot.
 
+const Footprint := preload("res://src/world/footprint.gd")
 const MeshBuilder := preload("res://src/core/mesh_builder.gd")
 const Chunk := preload("res://src/world/chunk.gd")
 const Preserves := preload("res://src/core/preserves.gd")
@@ -46,7 +47,7 @@ const STEEL := Color(0.75, 0.77, 0.80)
 const COPPER := Color(0.80, 0.45, 0.20)
 const FIBER := Color(0.55, 0.65, 0.30)
 const BUILD_AT := Vector3(0, 0, -0.9)  # where a workbench goes up, from the spot
-const ZOOM := {"ash_pencil": 2.5, "pencil_core_unfired": 2.0, "blueprint_softwood_house": 1.3, "chart_map": 1.3, "spindle_whorl_unfired": 2.5, "spindle": 1.5}  # small work shown bigger, to see what you do
+const ZOOM := {"pocket_whetstone": 2.5, "fire_striker": 2.0, "suture_kit": 2.2, "blueprint_outpost": 1.3, "ash_pencil": 2.5, "pencil_core_unfired": 2.0, "blueprint_softwood_house": 1.3, "chart_map": 1.3, "spindle_whorl_unfired": 2.5, "spindle": 1.5}  # small work shown bigger, to see what you do
 const FISH_TRAP_SIZE := 0.55  # a fish trap being made at a bench, shown smaller
 const CHISEL_LEN := 0.15  # a chisel held upright on a meteorite
 const BLUEPRINT_AT := Vector3(0, 0, -0.19)  # where the sheet lies, the pencil in front of it
@@ -84,6 +85,10 @@ var _inside: MeshInstance3D  # what is put in a furnace, heaped in its mouth
 var _on_whetstone := false   # ground on the anvil's own seated whetstone
 var _marker: MeshInstance3D
 var _hammer: MeshInstance3D
+var _stroke: MeshInstance3D      # the tool being sharpened, drawn along the stone
+var _stroke_k := -1              # the step its stroke was last played for
+var _stroke_t := 1.0             # how far through that stroke (0..1)
+var _stroke_stone := Vector2.ZERO  # the stone under it: half its length, height of its face
 var _pour_tilt := 0.0           # a washing pan tipped to pour the light grit off
 var _hammer_at := Vector3.ZERO  # where the striker comes down, from WORK (its face on the work)
 var _rng := RandomNumberGenerator.new()
@@ -124,6 +129,9 @@ func _ready() -> void:
 	_hammer.scale = Vector3.ONE * 0.6
 	_hammer.visible = false
 	add_child(_hammer)
+	_stroke = MeshInstance3D.new()
+	_stroke.visible = false
+	_work.add_child(_stroke)
 
 
 func _exit_tree() -> void:
@@ -164,6 +172,9 @@ func _process(delta: float) -> void:
 		if player and player.world and player.world.has_method("close_work"):
 			player.world.close_work.call_deferred()
 	_thump = maxf(_thump - delta * 4.0, 0.0)
+	if _stroke.visible and _stroke_t < 1.0 and not Game.dev.has("work-stroke"):
+		_stroke_t = minf(_stroke_t + delta / STROKE_TIME, 1.0)
+		_pose_stroke()
 	if _marker.visible:
 		_marker.scale = Vector3.ONE * _marker_size * (1.0 + 0.2 * sin(_t * 6.0))
 	if house and _marker.visible and player and player.camera:
@@ -189,7 +200,7 @@ func lay(i: int, n := 1) -> int:
 	var s = Game.inventory.slots[i]
 	if s == null:
 		return 0
-	var keep: bool = s.has("data") and Items.def(s.id).get("preserves", false)
+	var keep: bool = s.has("data") and (Items.def(s.id).get("preserves", false) or Items.def(s.id).get("lays_out", false))
 	if s.has("data") and not keep:
 		if s.data.has("bait"):
 			Game.notify("This rod is already baited.")
@@ -372,10 +383,10 @@ func station_options() -> Array:
 
 
 func pocket_options() -> Array:
-	## With a pocket whetstone, every worn metal edge you carry can be made
-	## good anywhere you can kneel. (Rough castings have no edge to grind.)
+	## With a pocket whetstone laid out where you kneel, every worn metal edge
+	## you carry can be made good. (Rough castings have no edge to grind.)
 	var out := []
-	if Game.inventory.count("pocket_whetstone") == 0 or station_kind == "anvil":
+	if laid("pocket_whetstone") == 0 or station_kind == "anvil":
 		return out
 	var seen := {}
 	for i in Game.inventory.SIZE:
@@ -389,7 +400,7 @@ func pocket_options() -> Array:
 		var r := {"sharpen_tool": sl.id, "pocket": true, "out": sl.id, "n": 1, "in": {}, "act": "steps", "steps": 10, "cat": "Metal",
 				"verb": "Sharpen the %s (pocket whetstone)" % Items.item_name(sl.id).to_lower(),
 				"label": "A full edge again (%s)" % ("blunt now" if Game.inventory.blunt(i) else "%d of %d uses left" % [Game.inventory.edge_left(i), edge]),
-				"how": "Click to draw the slip along the edge, again and again, then hone it fine."}
+				"how": "Click to draw the edge along the slip of stone, one side then the other, until it comes up bright."}
 		out.append({"recipe": r, "missing": []})
 	return out
 
@@ -928,6 +939,18 @@ func _build(r: Dictionary) -> void:
 		world.close_work.call_deferred()
 
 
+func _dry_spot(world: Node, spots: Array) -> Vector3:
+	## The first of these places beside (or behind) the bench, never its front
+	## where you stand, or round the spot, that is on dry
+	## ground, so a barrel or a crate isn't left standing in the shallows; the
+	## first if none is.
+	if world and world.has_method("floor_height") and world.has_method("water_level"):
+		for p in spots:
+			if world.floor_height(p) >= world.water_level():
+				return p
+	return spots[0]
+
+
 func _build_here(r: Dictionary) -> void:
 	## A charcoal clamp or a furnace's stone ring, built just in front of you.
 	used.clear()
@@ -963,14 +986,31 @@ func _finish_sharpen(r: Dictionary) -> void:
 	if best >= 0:
 		Game.inventory.sharpen(best)
 		Game.notify("The %s is sharp again." % Items.item_name(r.sharpen_tool).to_lower())
-		if r.get("pocket", false) and Game.inventory.wear("pocket_whetstone") == 0:
-			Game.inventory.add("pocket_whetstone_case", 1, 0.0, true)
+		if r.get("pocket", false) and _wear_laid_pocket() == 0:
 			Game.notify("The whetstone slip is worn away. A new slip fits the case.")
 	Sfx.play("craft", -4.0)
 	Game.crafted.emit("sharpened")
 	_rebuild_work()
 	changed.emit()
 	finished.emit(r.sharpen_tool)
+
+
+func _wear_laid_pocket() -> int:
+	## A use off the pocket whetstone laid out here: how many it has left (at
+	## none, the empty case lies there instead), or -1 if none is laid out.
+	for p in piles.size():
+		var pile: Dictionary = piles[p]
+		if pile.id != "pocket_whetstone":
+			continue
+		var full := int(Items.def("pocket_whetstone").uses)
+		var left: int = int(pile.get("data", {}).get("uses_left", full)) - 1
+		if left <= 0:
+			piles[p] = {"id": "pocket_whetstone_case", "n": 1, "age": pile.age}
+		else:
+			pile["data"] = Items.uses_data("pocket_whetstone", left)
+		_rebuild_piles()
+		return maxi(left, 0)
+	return -1
 
 
 func _finish_shape(_r: Dictionary) -> void:
@@ -1057,10 +1097,12 @@ func _finish(out := "") -> void:
 	if Items.def(id).get("carry", false) and world and world.has_method("add_carried"):
 		# Too big for the bag: it is left standing beside the bench (or the spot).
 		for k in n:
-			var at := bench.to_global(Vector3(Assets.BENCH_SIZE.x * 0.5 + 1.2, 0, 0.5 + k * 1.6)) if bench \
-					else to_global(Vector3(1.4, 0, -0.6 - k * 1.6))
+			var at := _dry_spot(world, [
+					bench.to_global(Vector3(Assets.BENCH_SIZE.x * 0.5 + 1.2, 0, 0.5 + k * 1.6)) if bench else to_global(Vector3(1.4, 0, -0.6 - k * 1.6)),
+					bench.to_global(Vector3(-Assets.BENCH_SIZE.x * 0.5 - 1.2, 0, 0.5 + k * 1.6)) if bench else to_global(Vector3(-1.4, 0, -0.6 - k * 1.6)),
+					bench.to_global(Vector3(0, 0, -Assets.BENCH_SIZE.z * 0.5 - 1.2 - k * 1.6)) if bench else to_global(Vector3(0, 0, -2.0 - k * 1.6))])
 			at.y = _ground_at(at)
-			world.add_carried(id, at, global_rotation.y)
+			Footprint.make_room(world, world.add_carried(id, at, global_rotation.y))
 	else:
 		_give(id, n, 0.0)
 	if r.has("guts") and player and player.world and player.world.has_method("add_guts"):
@@ -1684,6 +1726,13 @@ func view_points() -> Array:
 		var box: AABB = _work.global_transform * _work.mesh.get_aabb()
 		for i in 8:
 			out.append(box.get_endpoint(i))
+	if _stroke.visible:
+		# The tool at both ends of a stroke, on either side: the same points
+		# at every step, so the view holds still while it moves.
+		var box: AABB = _stroke.mesh.get_aabb()
+		for at in [_stroke_pose(0, 0.0), _stroke_pose(0, 1.0), _stroke_pose(Items.recipe_steps(recipe) - 1, 0.0)]:
+			for i in 8:
+				out.append(_work.global_transform * (at * box.get_endpoint(i)))
 	return out
 
 
@@ -1796,12 +1845,15 @@ func _rebuild_piles() -> void:
 
 
 func _lift_worked_tool() -> void:
-	## A washing pan laid out is picked up to wash in: the work draws it, so
-	## one comes off its pile until the job is done or put aside.
+	## A washing pan laid out is picked up to wash in (a pocket whetstone to
+	## sharpen on): the work draws it, so one comes off its pile until the
+	## job is done or put aside.
 	for p in mini(piles.size(), _piles.size()):
 		var left: int = piles[p].n
 		if piles[p].id == "washing_pan" and recipe.get("tools", {}).has("washing_pan"):
 			left -= 1
+		if piles[p].id == "pocket_whetstone" and recipe.get("pocket", false):
+			left -= 1  # set down in front of you, the edge drawn along it
 		_piles[p].visible = left > 0
 		var count := _piles[p].get_node_or_null("Count") as Label3D
 		if count:
@@ -1816,12 +1868,16 @@ func _rebuild_work() -> void:
 	_roll_shown = _roll
 	_marker.visible = false
 	_hammer.visible = false
+	_stroke.visible = false
+	if not recipe.has("sharpen_tool"):
+		_stroke_k = -1
 	_inside.mesh = null
+	placeholder = false
 	_pour_tilt = 0.0
 	_on_whetstone = _on_anvil() and station.whetstone and _anvil_work_kind(recipe.get("out", "")) == "grind"
 	_work.position = WORK + Vector3(0, _floor(WORK), 0)
 	_work.rotation = Vector3.ZERO
-	_work.scale = Vector3.ONE * float(ZOOM.get(recipe.get("out", ""), 1.0))
+	_work.scale = Vector3.ONE * (1.6 if recipe.get("pocket", false) else float(ZOOM.get(recipe.get("out", ""), 1.0)))
 	if house:
 		_work.mesh = null
 		if not recipe.is_empty() and _house_ok():
@@ -1895,7 +1951,7 @@ func _rebuild_work() -> void:
 			if k < n:
 				var water := lerpf(0.055, 0.02, f)
 				b.cylinder(Vector3(0.24, water, 0.12), Vector3(0.24, water + 0.002, 0.12), 0.085, 0.085, 10, Items.def("pot_dirty").color.darkened(0.2), Color(-1, 0, 0), "solid")
-		"grind", "forge", "chip":
+		"grind", "forge", "chip", "pocket":
 			_anvil_work(b, k, n)
 		"cordage", "fishing_line":
 			# Three strands that wind tighter around each other (three strings,
@@ -1998,6 +2054,15 @@ func _rebuild_work() -> void:
 				var gap := 0.015 * i
 				Assets.stick(b, _rng, Vector3(cuts[i] + gap + 0.005, 0.02, 0.02 * (i % 2)), Vector3(cuts[i + 1] + gap - 0.005, 0.02, 0.02 * (i % 2)), 0.018)
 		"campfire_kit":
+			# The sticks, tinder and stones still to use, lying beside it.
+			for i in 5 - mini(k, 5):
+				var z := 0.12 + i * 0.03
+				Assets.stick(b, _rng, Vector3(0.12, 0.02, z), Vector3(0.4, 0.02, z + 0.04), 0.02)
+			if k <= 5:
+				b.blob(Vector3(-0.3, 0.02, 0.14), Vector3(0.05, 0.02, 0.04), 2, 5, Color(0.70, 0.58, 0.38), _rng, 0.3, "wood")
+			if k <= 6:
+				for i in 2:
+					b.blob(Vector3(-0.32 + i * 0.1, 0.035, 0.27), Vector3(0.06, 0.035, 0.05), 2, 6, Color(0.55, 0.55, 0.52), _rng, 0.15, "stone")
 			for i in mini(k, 5):
 				var z := (i - 2) * 0.035
 				Assets.stick(b, _rng, Vector3(-0.25, 0.025 + (i % 2) * 0.03, z), Vector3(0.25, 0.025 + (i % 2) * 0.03, z + 0.01), 0.022)
@@ -2044,11 +2109,22 @@ func _rebuild_work() -> void:
 			# It goes up full size in front of the spot, its legs reaching
 			# down to the ground.
 			var at := to_global(BUILD_AT)
-			var y: float = player.world.bench_height(at, global_rotation.y)
+			var y: float = player.world.bench_height(at, global_rotation.y) if player and player.world else at.y
 			var drop := []
 			for c in Assets.bench_legs():
 				drop.append(maxf(y - _ground_at(at + global_basis * c), 0.0))
 			Assets.workbench(b, _rng, k, drop)
+			if k < 8:
+				# What it is built from, laid out where it goes up: the boards
+				# for the top and the back stacked, the sticks still to stand.
+				for i in 4 - clampi(k - 5, 0, 4):
+					b.box(Vector3(0.0, 0.012 + 0.024 * i, 0.55), Vector3(Assets.BENCH_SIZE.x * 0.9, 0.022, 0.24), Items.def("board").color * (0.94 + 0.05 * (i % 2)),
+							Basis(Vector3.UP, 0.03 * (i % 3 - 1)), "wood")
+				for i in maxi(4 - k, 0) + (3 if k < 5 else 0):
+					var z := 0.85 + i * 0.07
+					Assets.stick(b, _rng, Vector3(-0.6, 0.02, z), Vector3(0.6, 0.02, z + 0.02), 0.03)
+				for i in 2 if k < 5 else 0:
+					b.blob(Vector3(0.75, 0.02, 0.6 + i * 0.12), Vector3(0.05, 0.02, 0.045), 2, 7, Items.def("cordage").color, _rng, 0.1, "fiber")
 		"vessel_open_unfired", "vessel_sealed_unfired":
 			# Coiled up on the platter (the jar's lid pressed out last).
 			var col: Color = Items.def("clay").color
@@ -2121,6 +2197,8 @@ func _rebuild_work() -> void:
 				_pole_shoe(b, shoe_col, Vector3(tip - 0.11, 0.025, 0), Vector3(tip + 0.1, 0.025, 0))
 			else:
 				_pole_shoe(b, shoe_col, Vector3(0.15, 0.02, 0.16), Vector3(0.36, 0.02, 0.16))
+		"vessel_open_barrel", "vessel_sealed_barrel":
+			_barrel_work(b, k, n)
 		"charcoal_clamp":
 			# Where it will stand: the pit dug, the firewood stood in it on
 			# end a few at a time, then wet clay plastered over it from the
@@ -2158,6 +2236,12 @@ func _rebuild_work() -> void:
 			if k >= 1:
 				Assets.flask(b, Items.def("wax").color if k >= 7 else Assets.FLASK_COPPER, Vector3(0, 0, -0.05),
 						[0.0, 0.1, 0.3, 0.4, 0.5, 0.75, 0.8, 1.0][mini(k, 7)])
+			if k < 6:
+				_strike_with_hammer(_target("flask", k).y - 0.02)
+		"copper_lantern", "iron_lantern":
+			_lantern_work(b, k, n)
+		"soup_pot_copper":
+			_copper_pot_work(b, k, n)
 		"soup_pot_unfired":
 			# Coiled up on the platter, then the tripod boards pinned together.
 			var col: Color = Items.def("clay").color
@@ -2383,7 +2467,7 @@ func _rebuild_work() -> void:
 			b.blob(Vector3(0.22, 0.04, 0.08), Vector3(0.09, 0.05, 0.07) * (1.0 - f * 0.8), 2, 6, col, _rng, 0.12, "clay")
 			if k < n:
 				b.blob(Vector3(0.2, 0.012, -0.13), Vector3(0.05, 0.015, 0.04) * (1.0 - f * 0.9), 2, 6, Items.def("ash").color, _rng, 0.2, "organic")
-		"mould_axe_unfired", "mould_knife_unfired", "mould_spear_unfired", "mould_hammer_unfired", "mould_saw_unfired", "mould_shovel_unfired", "mould_bar_unfired", "mould_hook_unfired", "mould_beads_unfired":
+		"mould_axe_unfired", "mould_knife_unfired", "mould_spear_unfired", "mould_hammer_unfired", "mould_saw_unfired", "mould_shovel_unfired", "mould_bar_unfired", "mould_hook_unfired", "mould_beads_unfired", "mould_nail_unfired":
 			# The ash kneaded into the clay, the lump pressed into a thick
 			# slab, then its hollow (Assets.mould_hollow, each kind its own)
 			# cut in over the last steps, larger and deeper each click.
@@ -2462,10 +2546,14 @@ func _rebuild_work() -> void:
 			for i in mini(k, 3):
 				b.box(Vector3(0.17 + _rng.randf_range(0, 0.08), 0.002, _rng.randf_range(0.03, 0.09)), Vector3(0.012, 0.002, 0.006),
 						Assets.CUT_WOOD, Basis(Vector3.UP, _rng.randf() * PI), "wood")
-		"blueprint_softwood_house", "blueprint_dock":
-			# The house (or dock) drawn a few lines at a time on the sheet, the pencil
-			# beside it, sharpened with the blade at the start and halfway.
-			Assets.paper(b, _rng, Items.def("paper_sheet").color, BLUEPRINT_AT, 1.0, 0.85)
+		"blueprint_softwood_house", "blueprint_dock", "blueprint_outpost", "blueprint_dock_house", "blueprint_hardwood_house":
+			# The house (or dock) drawn a few lines at a time on the sheet (two
+			# side by side for the big houses), the pencil beside it,
+			# sharpened with the blade as it goes (`sharpen`).
+			var sheets: Array = Assets.blueprint_sheet_spots(recipe.out)
+			for i in sheets.size():
+				var at: Vector3 = BLUEPRINT_AT + Vector3(sheets[i].x, -0.0005 * i, -sheets[i].y)
+				Assets.paper(b, _rng, Items.def("paper_sheet").color * (1.0 - 0.03 * i), at, 1.0, 0.85)
 			var drawn: int = k - recipe.sharpen.filter(func(s): return s < k).size()
 			for g in drawn:
 				for seg in Assets.blueprint_lines(g, recipe.out):
@@ -2476,6 +2564,28 @@ func _rebuild_work() -> void:
 			for i in mini(k, 6):
 				b.box(Vector3(0.17 + _rng.randf_range(0, 0.08), 0.002, _rng.randf_range(0.03, 0.09)), Vector3(0.012, 0.002, 0.006),
 						Assets.CUT_WOOD, Basis(Vector3.UP, _rng.randf() * PI), "wood")
+		"mattress":
+			_mattress_work(b, k, n)
+		"framed_pack":
+			var st := _stage(k, n, 6)
+			Assets.framed_pack(b, Items.def("framed_pack").get("color", Assets.CORD), _rng, st)
+			for i in maxi(2 - maxi(st - 4, 0), 0):
+				b.blob(Vector3(0.36, 0.015, 0.25 - i * 0.09), Vector3(0.04, 0.015, 0.035), 2, 7, Items.def("cordage").color, _rng, 0.1, "fiber")
+		"fire_striker":
+			var st := _stage(k, n, 4)
+			var iron: Color = Items.def("iron_striker").get("color", Color(0.4, 0.4, 0.42))
+			_striker(b, iron, 1.0)
+			var flint: Color = Items.def("flint").color
+			if st >= 1:
+				b.blob(Vector3(0, 0.022, 0.012), Vector3(0.03, 0.018, 0.024), 1, 5, flint, _rng, 0.2)
+			else:
+				b.blob(Vector3(0.12, 0.018, 0.06), Vector3(0.03, 0.018, 0.024), 1, 5, flint, _rng, 0.2)
+			if st >= 2:
+				Assets.lashing(b, Vector3(-0.012, 0.018, -0.012), Vector3(0.012, 0.018, -0.012), 0.024, st - 1)
+			if st < 4:
+				b.blob(Vector3(-0.12, 0.01, 0.06), Vector3(0.03, 0.01, 0.026) * (1.0 - 0.2 * maxi(st - 1, 0)), 2, 6, Items.def("cordage").color, _rng, 0.1, "fiber")
+		"suture_kit":
+			_suture_work(b, k, n)
 		"keycard_jr":
 			# The stack of papers on the left, those read turned over on the right.
 			for i in n:
@@ -2502,6 +2612,8 @@ func _rebuild_work() -> void:
 				b.tube([Vector3(-0.1, 0.2, -0.05), Vector3(0.0, 0.24, -0.05), Vector3(0.12, 0.06, -0.05)], [0.01, 0.01, 0.01], 4, [COPPER])
 			else:
 				b.cylinder(Vector3(0.25, 0, 0.2), Vector3(0.25, 0.1, 0.2), 0.1, 0.1, 8, COPPER)
+	if b.is_empty() and _built_parts().has("parts"):
+		_parts_work(b, k, n)
 	if b.is_empty() and recipe.get("act", "") == "steps" and not recipe.has("wood") and not recipe.has("butcher") \
 			and not recipe.get("cast", false) and not recipe.has("melt"):
 		_assembly_work(b, k, n)
@@ -2509,11 +2621,13 @@ func _rebuild_work() -> void:
 	_fit_to_ground()
 	if _on_anvil():
 		_place_on_anvil()
+	if _stroke.visible:
+		_pose_stroke()
 	if _pour_tilt != 0.0:
 		# Tipped up on one side, the far rim held over the water.
 		_work.rotation.z += _pour_tilt
 		_work.position.y += 0.06
-	if recipe.out == "workbench":
+	if recipe.out == "workbench" and player and player.world:
 		_work.position = BUILD_AT + Vector3(0, player.world.bench_height(to_global(BUILD_AT), global_rotation.y) - global_position.y, 0)
 	if recipe.has("wood") and wood_on() != "":
 		# Marks on the wood itself, drawn over it so nothing hides them.
@@ -2544,9 +2658,9 @@ func _rebuild_work() -> void:
 		_marker_size = 2.5
 	elif recipe.act == "steps":
 		_marker.visible = true
-		# At the furnace the mark sits low among the charcoal, by the furnace
-		# and on whatever ground it stands on: drawn over all of it.
-		_marker.material_override = _marker_on_top() if recipe.get("at", "") == "furnace" else null
+		# Drawn over everything (the work, the furnace and its charcoal, the
+		# ground), so no step's mark is ever hidden behind or inside the work.
+		_marker.material_override = _marker_on_top()
 		_marker_size = 1.0
 		_marker.position = _mark_local(k) + Vector3(0, 0.03, 0)
 
@@ -2574,15 +2688,407 @@ static func _clamp_clay(k: int, n: int) -> int:
 	return 0 if k <= start else mini(CLAMP_PATCHES, ceili(float(CLAMP_PATCHES) * (k - start) / CLAMP_CLAY_STEPS))
 
 
+func _stage(k: int, n: int, total: int) -> int:
+	## Step k of n as one of a job's own `total` stages (the same whatever
+	## pace the tools set).
+	return total if k >= n else floori(k * total / float(maxi(n, 1)))
+
+
+# --- Furniture and gear nailed up at the bench: one part sawn and nailed on
+# each step, drawn smaller (`sc`) like a barrel, the boards and nails beside it
+# going down. Each part: `s` the stage it goes on at, `c` its centre and `z`
+# its size (full size, metres), `k` its shade, `col` a colour of its own, `u`
+# the last stage it lies loose beside the work (a loose copy, before it is
+# fitted), `cyl` [from, to, r] for round parts, `lash` [from, to, r] for a
+# lashing, `n` false for no nails showing.
+
+func _built_parts() -> Dictionary:
+	var out: String = recipe.get("out", "")
+	var refit: bool = recipe.get("in", {}).has("pocket_whetstone_case")
+	if _parts_cache_key == out + str(refit):
+		return _parts_cache
+	_parts_cache_key = out + str(refit)
+	_parts_cache = _parts_def(out, refit)
+	return _parts_cache
+
+
+var _parts_cache_key := ""
+var _parts_cache := {}
+
+
+static func _pb(st: int, c: Vector3, z: Vector3, extra := {}) -> Dictionary:
+	var d := {"s": st, "c": c, "z": z}
+	d.merge(extra)
+	return d
+
+
+static func _parts_def(out: String, refit := false) -> Dictionary:
+	var parts := []
+	match out:
+		"storage_crate":
+			parts.append(_pb(0, Vector3(0, 0.02, 0), Vector3(0.92, 0.04, 0.66)))
+			parts.append(_pb(1, Vector3(0, 0.36, 0.31), Vector3(0.92, 0.64, 0.04)))
+			parts.append(_pb(2, Vector3(0, 0.36, -0.31), Vector3(0.92, 0.64, 0.04)))
+			parts.append(_pb(3, Vector3(-0.44, 0.36, 0), Vector3(0.04, 0.64, 0.58)))
+			parts.append(_pb(4, Vector3(0.44, 0.36, 0), Vector3(0.04, 0.64, 0.58)))
+			for z in [-0.345, 0.345]:
+				parts.append(_pb(5, Vector3(0, 0.06, z), Vector3(0.95, 0.09, 0.02), {"k": 0.82}))
+				parts.append(_pb(6, Vector3(0, 0.63, z), Vector3(0.95, 0.09, 0.02), {"k": 0.82}))
+			for x in [-0.465, 0.465]:
+				parts.append(_pb(7, Vector3(x, 0.34, 0), Vector3(0.02, 0.68, 0.69), {"k": 0.82}))
+			return {"parts": parts, "sc": 0.42, "steps": 8, "boards": 4}
+		"wooden_table":
+			var i := 0
+			for x in [-0.62, 0.62]:
+				for z in [0.32, -0.32]:
+					parts.append(_pb(i, Vector3(x, 0.36, z), Vector3(0.07, 0.72, 0.07), {"k": 0.85, "n": false}))
+					i += 1
+			parts.append(_pb(4, Vector3(0, 0.67, 0.3), Vector3(1.24, 0.08, 0.03), {"k": 0.9}))
+			parts.append(_pb(5, Vector3(0, 0.67, -0.3), Vector3(1.24, 0.08, 0.03), {"k": 0.9}))
+			parts.append(_pb(6, Vector3(0, 0.74, 0.2), Vector3(1.4, 0.05, 0.4)))
+			parts.append(_pb(7, Vector3(0, 0.74, -0.2), Vector3(1.4, 0.05, 0.4)))
+			return {"parts": parts, "sc": 0.3, "steps": 8, "boards": 4}
+		"wooden_chair":
+			# Its back away from you.
+			for x in [-0.19, 0.19]:
+				parts.append(_pb(0, Vector3(x, 0.22, 0.19), Vector3(0.045, 0.44, 0.045), {"k": 0.85, "n": false}))
+				parts.append(_pb(1, Vector3(x, 0.22, -0.19), Vector3(0.045, 0.44, 0.045), {"k": 0.85, "n": false}))
+				parts.append(_pb(4, Vector3(x, 0.7, -0.205), Vector3(0.045, 0.5, 0.04), {"k": 0.85, "n": false}))
+			for z in [-0.19, 0.19]:
+				parts.append(_pb(2, Vector3(0, 0.12, z), Vector3(0.34, 0.03, 0.03), {"k": 0.8}))
+			parts.append(_pb(3, Vector3(0, 0.45, 0), Vector3(0.44, 0.04, 0.44)))
+			parts.append(_pb(5, Vector3(0, 0.88, -0.206), Vector3(0.42, 0.1, 0.03)))
+			return {"parts": parts, "sc": 0.45, "steps": 6, "boards": 2}
+		"wall_rack":
+			# The backing board lies ready; the other is cut into pegs.
+			parts.append(_pb(-1, Vector3(0, 0.015, 0), Vector3(1.1, 0.03, 0.16), {"n": false}))
+			for i in 6:
+				var x := -0.45 + i * 0.18
+				parts.append(_pb(i, Vector3.ZERO, Vector3.ZERO, {"cyl": [Vector3(x, 0.03, 0), Vector3(x, 0.1, 0.015), 0.012], "k": 0.8}))
+			return {"parts": parts, "sc": 0.55, "steps": 6, "boards": 1}
+		"wooden_bed":
+			var dark := 0.72
+			for z in [-0.48, 0.48]:
+				parts.append(_pb(0, Vector3(-0.98, 0.36, z), Vector3(0.09, 0.72, 0.09), {"k": dark, "n": false}))
+				parts.append(_pb(3, Vector3(0.98, 0.17, z), Vector3(0.09, 0.34, 0.09), {"k": dark, "n": false}))
+			parts.append(_pb(1, Vector3(-0.98, 0.5, 0), Vector3(0.05, 0.42, 0.9)))
+			parts.append(_pb(2, Vector3(-0.98, 0.72, 0), Vector3(0.1, 0.05, 1.07), {"k": dark}))
+			parts.append(_pb(4, Vector3(0.98, 0.34, 0), Vector3(0.05, 0.2, 0.9)))
+			parts.append(_pb(5, Vector3(0, 0.25, 0.48), Vector3(2.0, 0.14, 0.07)))
+			parts.append(_pb(6, Vector3(0, 0.25, -0.48), Vector3(2.0, 0.14, 0.07)))
+			for i in 7:
+				parts.append(_pb(7 + floori(i / 3.0) if i < 6 else 9, Vector3(-0.78 + i * 0.26, 0.3, 0), Vector3(0.09, 0.02, 0.88), {"k": dark}))
+			var tick := Color(0.84, 0.79, 0.66)
+			parts.append(_pb(10, Vector3(0, 0.39, 0), Vector3(1.86, 0.17, 0.9), {"col": tick, "n": false, "slot": "fiber"}))
+			for x in [-0.6, -0.2, 0.2, 0.6]:
+				parts.append(_pb(10, Vector3(x, 0.477, 0), Vector3(0.012, 0.005, 0.91), {"col": tick * 0.76, "n": false, "slot": "fiber"}))
+			var wool := Color(0.42, 0.34, 0.27)
+			parts.append(_pb(11, Vector3(0.29, 0.49, 0), Vector3(1.24, 0.035, 0.97), {"col": wool, "n": false, "slot": "fiber"}))
+			parts.append(_pb(11, Vector3(-0.28, 0.512, 0), Vector3(0.14, 0.02, 0.96), {"col": wool * 1.3, "n": false, "slot": "fiber"}))
+			parts.append(_pb(11, Vector3(-0.68, 0.52, 0), Vector3(0.36, 0.11, 0.6), {"col": Color(0.92, 0.89, 0.80), "n": false, "slot": "fiber"}))
+			return {"parts": parts, "sc": 0.22, "steps": 12, "boards": 6}
+		"handcart":
+			for x in [-1.0, 1.0]:
+				var i := 0 if x < 0.0 else 1
+				parts.append(_pb(i, Vector3.ZERO, Vector3.ZERO, {"cyl": [Vector3(x * 0.548, 0.42, 0.2), Vector3(x * 0.628, 0.42, 0.2), 0.42], "k": 0.72, "n": false}))
+				parts.append(_pb(6 + i, Vector3(x * 0.49, 0.66, 0.1), Vector3(0.05, 0.16, 1.52), {"k": 0.85}))
+				parts.append(_pb(8 + i, Vector3(x * 0.45, 0.6, -0.95), Vector3(0.06, 0.06, 0.8), {"k": 0.9, "n": false}))
+				parts.append(_pb(11 + i, Vector3.ZERO, Vector3.ZERO, {"lash": [Vector3(x * 0.45, 0.6, -0.62), Vector3(x * 0.45, 0.6, -0.5), 0.05]}))
+				parts.append(_pb(13, Vector3.ZERO, Vector3.ZERO, {"cyl": [Vector3(x * 0.628, 0.42, 0.2), Vector3(x * 0.67, 0.42, 0.2), 0.05], "k": 0.5, "n": false}))
+			parts.append(_pb(2, Vector3.ZERO, Vector3.ZERO, {"cyl": [Vector3(-0.62, 0.42, 0.2), Vector3(0.62, 0.42, 0.2), 0.035], "k": 0.6, "n": false}))
+			for i in 3:
+				parts.append(_pb(3 + i, Vector3(-0.333 + i * 0.333, 0.56, 0.1), Vector3(0.33, 0.07, 1.5)))
+			parts.append(_pb(10, Vector3(0, 0.26, 0.8), Vector3(0.06, 0.52, 0.06), {"k": 0.8}))
+			return {"parts": parts, "sc": 0.24, "steps": 14, "boards": 6}
+		"pack_frame":
+			var wood := Color(0.62, 0.48, 0.30)
+			for x in [-0.17, 0.17]:
+				parts.append(_pb(0 if x < 0.0 else 1, Vector3(x, 0.023, 0), Vector3(0.045, 0.045, 0.78), {"col": wood, "n": false}))
+			var zs := [-0.33, -0.1, 0.14, 0.33]
+			for i in 4:
+				parts.append(_pb(2 + floori(i / 2.0), Vector3(0.34 + i * 0.07, 0.011, 0), Vector3(0.05, 0.022, 0.43), {"col": wood * 0.88, "u": 4 + i, "n": false}))
+				parts.append(_pb(4 + i, Vector3(0, 0.056, zs[i]), Vector3(0.43, 0.022, 0.05), {"col": wood * 0.88}))
+			return {"parts": parts, "sc": 1.0, "steps": 8, "boards": 2}
+		"pocket_whetstone":
+			var slip: Color = Items.def("whetstone_slip").get("color", Color(0.5, 0.5, 0.5))
+			var a := -1 if refit else 0
+			var w := -1 if refit else 1
+			parts.append(_pb(a, Vector3(0, 0.006, 0), Vector3(0.13, 0.012, 0.045), {"n": false}))
+			for z in [-0.02, 0.02]:
+				parts.append(_pb(w, Vector3(0, 0.018, z), Vector3(0.13, 0.012, 0.005), {"n": false}))
+			for x in [-0.0625, 0.0625]:
+				parts.append(_pb(w, Vector3(x, 0.018, 0), Vector3(0.005, 0.012, 0.045), {"n": false}))
+			var seat := 0 if refit else 2
+			parts.append(_pb(-1, Vector3(0.0, 0.004, 0.07), Vector3(0.11, 0.008, 0.03), {"col": slip, "u": seat, "n": false, "slot": "stone"}))
+			parts.append(_pb(seat, Vector3(0, 0.026, 0), Vector3(0.11, 0.008, 0.03), {"col": slip, "n": false, "slot": "stone"}))
+			for i in 2:
+				var x := -0.06 + i * 0.12
+				var st := 1 if refit else 3 + i
+				parts.append(_pb(-1, Vector3(x * 0.6, 0.003, -0.06), Vector3(0.012, 0.006, 0.045), {"u": st, "n": false}))
+				parts.append(_pb(st, Vector3(x, 0.033, 0), Vector3(0.012, 0.006, 0.045)))
+			if not refit:
+				parts.append(_pb(-1, Vector3(0.0, 0.006, -0.08), Vector3(0.16, 0.012, 0.05), {"u": 0, "n": false}))
+			return {"parts": parts, "sc": 1.0, "steps": 2 if refit else 5, "side": 0.16}
+	return {}
+
+
+func _parts_work(b, k: int, n: int) -> void:
+	var d := _built_parts()
+	var st := _stage(k, n, d.steps)
+	var sc: float = d.sc
+	var col: Color = Items.def(recipe.out).get("color", Assets.CUT_WOOD)
+	var nail_col: Color = Color(0.40, 0.40, 0.41)
+	b.xform = Transform3D(Basis().scaled(Vector3.ONE * sc), Vector3.ZERO)
+	for p in d.parts:
+		var loose: bool = p.has("u")
+		if not (st > p.s and (not loose or st <= p.u)) and not (p.s < 0 and (not loose or st <= p.u)):
+			continue
+		var c: Color = p.get("col", col * float(p.get("k", 1.0)))
+		if p.has("cyl"):
+			b.cylinder(p.cyl[0], p.cyl[1], p.cyl[2], p.cyl[2], 12 if p.cyl[2] > 0.1 else 6, c, c * 0.85, "wood")
+			continue
+		if p.has("lash"):
+			Assets.lashing(b, p.lash[0], p.lash[1], p.lash[2], 3)
+			continue
+		b.box(p.c, p.z, c, Basis(), p.get("slot", "wood"))
+		if p.get("n", true) and not loose:
+			_part_nails(b, p.c, p.z, nail_col)
+	# The boards still to saw, the nails still to drive, and sawdust (full
+	# size, even when small work is shown bigger).
+	b.xform = Transform3D(Basis().scaled(Vector3.ONE / float(ZOOM.get(recipe.out, 1.0))), Vector3.ZERO)
+	var boards := ceili(int(d.get("boards", 0)) * (1.0 - st / float(d.steps)))
+	var side := _parts_side(d)
+	for i in boards:
+		b.box(Vector3(side + 0.06 * (i % 2), 0.012 + 0.024 * i, -0.08), Vector3(0.1, 0.022, 0.5), Items.def("board").color * (0.94 + 0.06 * (i % 2)),
+				Basis(Vector3.UP, 0.05 * (i % 3 - 1)), "wood")
+	var nails := ceili(mini(int(recipe.get("in", {}).get("any_nail", 0)), 8) * (1.0 - st / float(d.steps)))
+	for i in nails:
+		_nail(b, nail_col, Vector3(side - 0.02 + (i % 4) * 0.016, 0.004 + 0.006 * floorf(i / 4.0), 0.24), Basis(Vector3.UP, 0.3 * (i % 3 - 1)))
+	for i in mini(st * 3, 24):
+		b.box(Vector3(_rng.randf_range(-0.3, 0.3), 0.002, _rng.randf_range(0.12, 0.3)), Vector3(0.01, 0.002, 0.006), Assets.CUT_WOOD, Basis(Vector3.UP, _rng.randf() * PI), "wood")
+	b.xform = Transform3D.IDENTITY
+	if recipe.out == "wooden_bed" and st <= 10:
+		# The mattress waits rolled up beside it.
+		b.xform = Transform3D(Basis().scaled(Vector3.ONE * 0.5), Vector3(-0.42, 0, 0.18))
+		Assets.mattress(b, Items.def("mattress").get("color", Color(0.84, 0.79, 0.66)))
+		b.xform = Transform3D.IDENTITY
+
+
+static func _parts_side(d: Dictionary) -> float:
+	## How far to the right the boards and nails wait, clear of the work.
+	return float(d.get("side", 0.32 + 0.55 * float(d.sc)))
+
+
+func _part_nails(b, c: Vector3, z: Vector3, col: Color) -> void:
+	## Two nail heads on a part's broad outer face, near each end.
+	var thin := 0 if z.x <= z.y and z.x <= z.z else (1 if z.y <= z.z else 2)
+	var long := 0 if z.x >= z.y and z.x >= z.z else (1 if z.y >= z.z else 2)
+	if thin == long:
+		return
+	var sgn := 1.0 if thin == 1 or c[thin] >= 0.0 else -1.0
+	var out := Vector3.ZERO
+	out[thin] = sgn * (z[thin] * 0.5 + 0.002)
+	var head := clampf(minf(z[3 - thin - long], z[long]) * 0.18, 0.006, 0.03)
+	for e in [-0.4, 0.4]:
+		var along := Vector3.ZERO
+		along[long] = z[long] * e
+		var at := c + out + along
+		var dir := out.normalized() * 0.004
+		b.cylinder(at - dir, at + dir, head, head, 6, col, Color(-1, 0, 0), "metal")
+
+
+func _parts_target(k: int) -> Vector3:
+	## On top of the part that goes on at this step, the one nearest you when
+	## there is a pair (the middle of a pair is inside or under the work).
+	var d := _built_parts()
+	var st := _stage(k, _drawn_steps().y, d.steps)
+	if st == 0 and int(d.get("boards", 0)) > 0:
+		# First the boards are sawn: on the pile.
+		return Vector3(_parts_side(d), 0.06, -0.08) / float(ZOOM.get(recipe.out, 1.0))
+	var best := Vector3.INF
+	for p in d.parts:
+		if p.s != st:
+			continue
+		var top: Vector3
+		if p.has("cyl"):
+			top = (p.cyl[0] + p.cyl[1]) * 0.5 + Vector3(0, p.cyl[2], 0)
+		elif p.has("lash"):
+			top = (p.lash[0] + p.lash[1]) * 0.5 + Vector3(0, p.lash[2], 0)
+		else:
+			top = p.c + Vector3(0, p.z.y * 0.5, 0)
+		if not best.is_finite() or top.z > best.z + 0.01 or (absf(top.z - best.z) <= 0.01 and top.x > best.x + 0.01):
+			best = top
+	return best * d.sc + Vector3(0, 0.02, 0) if best.is_finite() else Vector3(0, 0.1, 0)
+
+
+func _mattress_work(b, k: int, n: int) -> void:
+	## The long cloth tick woven a third at a time from the string, packed
+	## full of plant fiber until it puffs up, then stitched through in rows
+	## and shut.
+	var st := _stage(k, n, 8)
+	var tick: Color = Items.def("mattress").get("color", Color(0.84, 0.79, 0.66))
+	var woven := clampf(st / 3.0, 0.12, 1.0)
+	var length := 0.72 * woven
+	var h := 0.012 if st < 3 else lerpf(0.04, 0.14, clampf((st - 3) / 2.0, 0.0, 1.0))
+	b.box(Vector3(-0.36 + length * 0.5, h * 0.5, 0), Vector3(length, h, 0.44), tick, Basis(), "fiber")
+	for i in ceili(8 * (1.0 - clampf(st / 3.0, 0.0, 1.0))):
+		b.blob(Vector3(-0.3 + (i % 4) * 0.07, 0.012, 0.32 + 0.05 * floorf(i / 4.0)), Vector3(0.03, 0.012, 0.022), 2, 6, Items.def("string").color, _rng, 0.1, "fiber")
+	var stuff := 1.0 - clampf((st - 3) / 3.0, 0.0, 1.0)
+	if stuff > 0.0:
+		b.blob(Vector3(0.3, 0.05 * stuff, 0.3), Vector3(0.14, 0.06, 0.11) * maxf(stuff, 0.3), 2, 8, Items.def("plant_fiber").color, _rng, 0.3, "fiber")
+	if st >= 7:
+		for x in [-0.24, 0.0, 0.24]:
+			b.box(Vector3(x, h + 0.002, 0), Vector3(0.018, 0.006, 0.45), tick * 0.72, Basis(), "fiber")
+	if st >= 8:
+		for z in [-0.11, 0.11]:
+			b.box(Vector3(0, h + 0.002, z), Vector3(0.73, 0.006, 0.016), tick * 0.78, Basis(), "fiber")
+
+
+func _suture_steps() -> int:
+	return 3 if recipe.get("in", {}).has("suture_kit_used") else 4
+
+
+func _suture_work(b, k: int, n: int) -> void:
+	## The thread drawn across the lump of wax, then wound onto the spool
+	## turn by turn, the needle tucked in beside it.
+	var total := _suture_steps()
+	var st := _stage(k, n, total)
+	var col: Color = Items.def("suture_kit").get("color", Color(0.82, 0.78, 0.66))
+	b.box(Vector3(0, 0.012, 0), Vector3(0.11, 0.024, 0.07), col * 0.75, Basis(), "fiber")
+	b.cylinder(Vector3(-0.05, 0.028, 0.026), Vector3(0.05, 0.028, 0.026), 0.002, 0.001, 4, Items.def("iron_needle").get("color", STEEL), Color(-1, 0, 0), "metal")
+	var wax: Color = Items.def("wax").color
+	b.blob(Vector3(0.09, 0.012, -0.035), Vector3(0.025, 0.012, 0.02) * (1.0 - 0.15 * mini(st, 3)), 2, 6, wax, _rng, 0.2, "organic")
+	var thread: Color = Items.def("string").color
+	var waxed := thread.lerp(Color(0.92, 0.88, 0.74), 0.7)
+	var wound := clampf((st - 1) / float(total - 1), 0.0, 1.0)
+	b.cylinder(Vector3(-0.03, 0.03, 0), Vector3(0.03, 0.03, 0), 0.004 + 0.012 * wound, 0.004 + 0.012 * wound, 8, waxed if wound > 0.0 else col * 0.6, Color(-1, 0, 0), "fiber")
+	if wound < 1.0:
+		# What is still to wind, lying loose (waxed once drawn over the wax).
+		var len := 0.16 * (1.0 - wound)
+		var c := waxed if st >= 1 else thread
+		b.tube([Vector3(0.03, 0.03, 0), Vector3(0.05, 0.004, 0.05), Vector3(0.05 + len * 0.5, 0.004, 0.06), Vector3(0.05 + len, 0.004, 0.045)], [0.002, 0.002, 0.002, 0.002], 4, [c], "fiber")
+
+
+var placeholder := false  # the last work drawn was _assembly_work's (tests check no recipe is)
+
+
 func _assembly_work(b: MeshBuilder, k: int, n: int) -> void:
 	## Something put together piece by piece: one more strip of it laid side
-	## by side each step, in the colour of what it will be.
+	## by side each step, in the colour of what it will be. (Only a stopgap:
+	## every recipe should be drawn its own way.)
+	placeholder = true
 	var col: Color = Items.def(recipe.out).get("color", Assets.CUT_WOOD)
 	var count := maxi(n, 1)
 	var width := 0.5 / count
 	for i in mini(k + 1, count):
 		var x := -0.25 + width * (i + 0.5)
 		b.box(Vector3(x, 0.015, 0), Vector3(width * 0.86, 0.03, 0.34), col * (0.92 + 0.08 * (i % 2)))
+
+
+const BARREL_SIZE := 0.6    # a barrel being made at a bench, shown smaller
+const BARREL_STAVES := 14
+const BARREL_PILE := Vector3(0.75, 0, 0)    # boards, then cut staves, beside it (full size)
+const BARREL_SPARE := Vector3(-0.75, 0, 0)  # the hoops (then a sealed barrel's lid) on the other side
+const BARREL_HOOPS := [0.14, 0.72]
+const BARREL_HOOP := Color(0.40, 0.40, 0.41)
+
+
+func _barrel_stage(k: int, n: int) -> int:
+	## A barrel's step k of n as its own step: 2 sawing the staves, 4
+	## standing them in a ring, 2 nailing the hoops, (a sealed one: 2 sawing
+	## and fitting the lid), 2 waxing the seams.
+	var total := 12 if recipe.out == "vessel_sealed_barrel" else 10
+	return total if k >= n else floori(k * total / float(maxi(n, 1)))
+
+
+static func _barrel_stood(s: int) -> int:
+	return clampi(ceili(BARREL_STAVES * (s - 2) / 4.0), 0, BARREL_STAVES)
+
+
+func _barrel_work(b, k: int, n: int) -> void:
+	## Built up on the bench: the boards sawn into staves, the staves stood
+	## in a ring one after another, the hoops nailed round them, a sealed
+	## one's lid sawn and fitted, the seams waxed. Shown smaller, like a fish
+	## trap.
+	var sealed: bool = recipe.out == "vessel_sealed_barrel"
+	var s := _barrel_stage(k, n)
+	var sc := BARREL_SIZE
+	var col: Color = Items.def(recipe.out).color
+	var board: Color = Items.def("board").get("color", col)
+	var wax: Color = Items.def("wax").color
+	var stood := _barrel_stood(s)
+	# Boards still to saw (a sealed barrel keeps one for its lid), stacked.
+	var boards := 6 if s == 0 else (3 if s == 1 else 0)
+	if sealed and s < 9:
+		boards += 1
+	for i in boards:
+		var at := BARREL_PILE + Vector3(-0.2 + 0.07 * (i % 2), 0.02 + 0.04 * i, 0)
+		b.box(at * sc, Vector3(0.16, 0.035, 0.8) * sc, board * (0.94 + 0.06 * (i % 2)), Basis(Vector3.UP, 0.04 * (i % 3 - 1)), "wood")
+	# Cut staves waiting to be stood, lying side by side.
+	var cut := 0 if s == 0 else (floori(BARREL_STAVES / 2.0) if s == 1 else BARREL_STAVES)
+	for i in cut - stood:
+		var at := BARREL_PILE + Vector3(0.12 + 0.13 * (i % 4) - 0.2, 0.02 + 0.04 * floorf(i / 4.0), 0)
+		b.box(at * sc, Vector3(0.12, 0.035, 0.86) * sc, col * (0.92 + 0.08 * (i % 2)), Basis(), "wood")
+	# The staves stood in the ring, swelling at the middle, on their head.
+	if stood >= BARREL_STAVES:
+		b.cylinder(Vector3(0, 0.0, 0), Vector3(0, 0.05 * sc, 0), 0.25 * sc, 0.25 * sc, 14, col * 0.85, Color(-1, 0, 0), "wood")
+	for i in stood:
+		_barrel_stave(b, TAU * i / BARREL_STAVES, col * (0.92 + 0.08 * (i % 2)), sc)
+	# The hoops: nailed round, or lying flat ready.
+	var hooped := clampi(s - 6, 0, 2)
+	for i in 2:
+		if i < hooped:
+			var h: float = BARREL_HOOPS[i]
+			b.cylinder(Vector3(0, h, 0) * sc, Vector3(0, h + 0.035, 0) * sc, 0.3 * sc, 0.3 * sc, 14, BARREL_HOOP, Color(-1, 0, 0), "metal", false)
+		else:
+			var at := BARREL_SPARE + Vector3(0, 0.035 * (i - hooped), 0)
+			b.cylinder(at * sc, (at + Vector3(0, 0.03, 0)) * sc, 0.3 * sc, 0.3 * sc, 14, BARREL_HOOP, Color(-1, 0, 0), "metal", false)
+	if sealed and s >= 9:
+		# The lid, sawn round, then fitted.
+		var at := Vector3(0, 0.82, 0) if s >= 10 else BARREL_SPARE
+		b.cylinder(at * sc, (at + Vector3(0, 0.05, 0)) * sc, 0.265 * sc, 0.265 * sc, 14, col * 0.9, col, "wood")
+	# The seams waxed, the bottom then the top, from a lump that goes down.
+	var waxed := clampi(s - (10 if sealed else 8), 0, 2)
+	if waxed >= 1:
+		b.cylinder(Vector3(0, 0.0, 0), Vector3(0, 0.03 * sc, 0), 0.285 * sc, 0.285 * sc, 14, wax, Color(-1, 0, 0), "organic", false)
+	if waxed >= 2:
+		b.cylinder(Vector3(0, 0.84 * sc, 0), Vector3(0, 0.875 * sc, 0), 0.29 * sc, 0.28 * sc, 14, wax, Color(-1, 0, 0), "organic", false)
+	if waxed < 2 and s < (12 if sealed else 10):
+		var lump := 1.0 - waxed * 0.45
+		b.blob((BARREL_PILE + Vector3(0.05, 0.05, 0.55)) * sc, Vector3(0.08, 0.05, 0.07) * sc * lump, 2, 6, wax, _rng, 0.25, "organic")
+
+
+static func _barrel_stave(b, a: float, col: Color, sc: float) -> void:
+	## One stave stood at angle a: two flat lengths meeting at the bulge.
+	var radial := Vector3(cos(a), 0, sin(a))
+	var prof := [Vector2(0.25, 0.0), Vector2(0.31, 0.43), Vector2(0.25, 0.86)]
+	for j in 2:
+		var p0: Vector3 = radial * prof[j].x + Vector3(0, prof[j].y, 0)
+		var p1: Vector3 = radial * prof[j + 1].x + Vector3(0, prof[j + 1].y, 0)
+		var up := (p1 - p0).normalized()
+		var t := up.cross(radial).normalized()
+		var basis := Basis(t, up, t.cross(up))
+		b.box((p0 + p1) * 0.5 * sc, Vector3(0.128, (p1 - p0).length() + 0.01, 0.04) * sc, col, basis, "wood")
+
+
+func _barrel_target(s: int) -> Vector3:
+	## Where a barrel's next step is marked: the boards to saw, the next
+	## stave's place, the next hoop, the lid, then the seams.
+	var sc := BARREL_SIZE
+	var sealed: bool = recipe.out == "vessel_sealed_barrel"
+	if s < 2:
+		return (BARREL_PILE + Vector3(0, 0.3, 0)) * sc
+	if s < 6:
+		var a := TAU * _barrel_stood(s) / BARREL_STAVES
+		return Vector3(cos(a) * 0.27, 0.9, sin(a) * 0.27) * sc
+	if s < 8:
+		return Vector3(0, BARREL_HOOPS[s - 6] + 0.02, 0.32) * sc
+	if sealed and s == 8:
+		return (BARREL_PILE + Vector3(0, 0.1, 0)) * sc
+	if sealed and s == 9:
+		return Vector3(0, 0.9, 0) * sc
+	var waxed := s - (10 if sealed else 8)
+	return (Vector3(0, 0.03, 0.3) if waxed <= 0 else Vector3(0, 0.88, 0.27)) * sc
 
 
 static func _clamp_log(i: int) -> Vector2:
@@ -2782,12 +3288,19 @@ func _charcoal_heap(b, glow: float, lumps: int, keep_clear := Vector2.ZERO) -> v
 		placed += 1
 
 
+## Raised at the anvil but drawn their own way, step by step (with the
+## hammer coming down on them all the same).
+const ANVIL_OWN_WORK := ["flask", "copper_lantern", "iron_lantern", "soup_pot_copper"]
+
+
 func _anvil_work_kind(out: String) -> String:
 	## Metalwork at an anvil or meteorite (not shaping the anvil itself):
 	## "grind" on its whetstone, "forge" with a hammer, "chip" at a meteorite.
 	## Anything else is matched on what it makes.
 	var at: String = recipe.get("at", "")
-	if recipe.has("shape_anvil") or not at in ["anvil", "meteorite"]:
+	if recipe.get("pocket", false):
+		return "pocket"
+	if recipe.has("shape_anvil") or not at in ["anvil", "meteorite"] or out in ANVIL_OWN_WORK:
 		return out
 	if at == "meteorite":
 		return "chip"
@@ -2827,6 +3340,14 @@ func _metal_piece(b, id: String, col: Color, xf: Transform3D) -> void:
 			Assets.shovel_blade(b, col, xf, id.begins_with("rough_"))
 		"hammer_head":
 			b.box(xf * Vector3(0, 0.031, 0), Vector3(0.062, 0.062, 0.13), col, xf.basis, "metal")
+		"needle":
+			b.cylinder(xf * Vector3(-0.07, 0.004, 0), xf * Vector3(0.07, 0.004, 0), 0.003, 0.0008, 5, col, Color(-1, 0, 0), "metal")
+			b.cylinder(xf * Vector3(-0.07, 0.004, 0.012), xf * Vector3(0.07, 0.004, 0.012), 0.003, 0.0008, 5, col, Color(-1, 0, 0), "metal")
+		"striker":
+			_striker(b, col, 1.0, xf)
+		"nail":
+			for i in 5:
+				_nail(b, col, xf * Vector3(-0.04 + i * 0.02, 0.005, 0), xf.basis)
 		_:
 			if Items.def(id).has("head") or shape in ["axe", "mattock", "spear", "hammer", "blade"]:
 				# A whole tool being sharpened: its head.
@@ -2841,7 +3362,7 @@ func _edge_piece(b, id: String, f: float, xf: Transform3D) -> void:
 	## blade's teeth, a chisel's bit), dull at first and coming up bright.
 	var def := Items.def(id)
 	var metal: Color = def.get("head", def.get("color2", Color(0.60, 0.61, 0.63) if id.begins_with("iron_") else Color(0.80, 0.47, 0.24)))
-	var col := metal.darkened(0.25).lerp(metal.lightened(0.25), f)
+	var col := metal.darkened(0.1).lerp(metal.lightened(0.4), f)
 	match def.get("shape", ""):
 		"metal_saw":
 			# The saw's blade, its teeth along one side.
@@ -2854,6 +3375,102 @@ func _edge_piece(b, id: String, f: float, xf: Transform3D) -> void:
 			Assets.metal_head(b, "chisel", col, xf * Transform3D(Basis(), Vector3(-0.15, 0.0, 0)))
 		_:
 			_metal_piece(b, id, col, xf)
+
+
+const STROKE_TIME := 0.7     # a stroke along the stone, and the tool turned for the next
+const STROKE_DRAWN := 0.7    # the part of that spent on the stone
+
+func _show_stroke(k: int, n: int, half: float, top: float) -> void:
+	## The tool being sharpened, on a stone lying along x with its face at
+	## `top`: after each click it is drawn along it (_pose_stroke), the edge
+	## coming up bright.
+	var b := MeshBuilder.new()
+	_edge_piece(b, recipe.out, k / float(n), Transform3D.IDENTITY)
+	_stroke.mesh = b.commit(Assets.materials)
+	_stroke.visible = true
+	_stroke_stone = Vector2(half, top)
+	if k != _stroke_k:
+		_stroke_k = k
+		_stroke_t = 0.0 if k > 0 else 1.0
+	if Game.dev.has("work-stroke"):
+		_stroke_t = float(Game.dev["work-stroke"])  # --work-stroke=0.35 holds it there, for screenshots
+
+
+func _edge_at(f: float) -> Dictionary:
+	## The spot on the edge of the tool being sharpened (as _edge_piece draws
+	## it) that is on the stone, from the heel (f 0) to the tip (1). `side` is
+	## which side of the blade its edge runs along (z), or 0 when the edge is
+	## across its end (+x); `tilt` how far its back is raised.
+	var id: String = recipe.out
+	var def := Items.def(id)
+	if def.get("shape", "") == "metal_saw":
+		return {"at": Vector3(lerpf(-0.09, 0.13, f), 0.003, 0.037), "side": 1, "tilt": 0.3}
+	if def.get("shape", "") == "shovel":
+		var z := lerpf(-0.04, 0.04, f)
+		return {"at": Vector3(0.03 + 0.08 * sqrt(1.0 - pow(z / 0.066, 2.0)), 0.012, z), "side": 0, "tilt": 0.38}
+	match Assets.metal_kind(id):
+		"axe":
+			var z := lerpf(-0.03, 0.03, f)
+			return {"at": Vector3(0.05 + 0.078 * sqrt(1.0 - pow(z / 0.045, 2.0)), 0.01, z), "side": 0, "tilt": 0.38}
+		"chisel":
+			return {"at": Vector3(0.04, 0.011, lerpf(-0.004, 0.004, f)), "side": 0, "tilt": 0.42}
+		"spear":
+			var x := lerpf(0.02, 0.11, f)
+			return {"at": Vector3(x, 0.019, -Assets._leaf_w((x + 0.04) / 0.17)), "side": -1, "tilt": 0.5}
+	# A knife: straight from the heel, then sweeping up to the point.
+	var kx := lerpf(-0.065, 0.065, f)
+	return {"at": Vector3(kx, 0.004, -0.017 * sqrt(1.0 - pow(maxf(kx + 0.02, 0.0) / 0.11, 2.0))), "side": -1, "tilt": 0.3}
+
+
+func _stroke_side() -> float:
+	## Which side of the stone you kneel on (+1 or -1 along its z).
+	return -1.0 if (_work.basis.inverse() * Vector3.BACK).z < 0.0 else 1.0
+
+
+func _stroke_dir(i: int) -> float:
+	## Which way along the stone stroke i goes, its edge leading. A blade
+	## goes up the stone on one side and back down it on the other; an edge
+	## across the end of a tool is always pushed away from its handle.
+	return -_stroke_side() if int(_edge_at(0.0).side) == 0 else (1.0 if i % 2 == 0 else -1.0)
+
+
+func _stroke_pose(i: int, s: float) -> Transform3D:
+	## Where the tool is (relative to the stone) `s` of the way through stroke
+	## i: its edge on the stone at a low angle, its back raised, moving along
+	## the stone and from heel to tip at once.
+	var edge := _edge_at(s)
+	var dir := _stroke_dir(i)
+	var near := _stroke_side()
+	var ahead := Vector3(dir * cos(edge.tilt), -sin(edge.tilt), 0)  # the edge leads, pointing a little down
+	var go := s
+	var x: Vector3
+	var z: Vector3
+	if int(edge.side) == 0:
+		# Pushed out and drawn back; the other face down for the second half.
+		go = 1.0 - absf(1.0 - 2.0 * s)
+		x = ahead
+		z = Vector3(0, 0, dir if i < Items.recipe_steps(recipe) / 2 else -dir)
+	else:
+		# Across the stone, the handle end toward you.
+		x = Vector3(0, 0, -near)
+		z = ahead * float(edge.side)
+	var basis := Basis(x, z.cross(x), z)
+	var on := Vector3(dir * lerpf(-1.0, 1.0, go) * _stroke_stone.x, _stroke_stone.y + 0.001, 0)
+	return Transform3D(basis, on - basis * (edge.at as Vector3))
+
+
+func _pose_stroke() -> void:
+	## Step k shows stroke k - 1 being made, then the tool turned and set
+	## down ready for the next.
+	var k := _stroke_k
+	if k <= 0:
+		_stroke.transform = _stroke_pose(0, 0.0)
+	elif _stroke_t <= STROKE_DRAWN or k >= Items.recipe_steps(recipe):
+		_stroke.transform = _stroke_pose(k - 1, smoothstep(0.0, STROKE_DRAWN, _stroke_t))
+	else:
+		var f := smoothstep(STROKE_DRAWN, 1.0, _stroke_t)
+		_stroke.transform = _stroke_pose(k - 1, 1.0).interpolate_with(_stroke_pose(k, 0.0), f)
+		_stroke.position.y += 0.05 * sin(f * PI)  # lifted clear to turn it
 
 
 func _anvil_work(b, k: int, n: int) -> void:
@@ -2874,18 +3491,32 @@ func _anvil_work(b, k: int, n: int) -> void:
 				Assets.whetstone(b, _rng, Vector3(0.4, 0.04, 0.16))
 			if k > 0:
 				b.box(Vector3(0, 0.0405, 0), Vector3(stone.x - 0.03, 0.001, stone.y - 0.02), Color(0.3, 0.3, 0.29), Basis(), "stone")
-			var turned := k >= n - 2
-			var slide := 0.05 * (1.0 if k % 2 == 1 else -1.0) if k > 0 else 0.0
-			var basis := Basis(Vector3.RIGHT, PI) if turned else Basis()
-			var lift := 0.04 + (0.026 if turned else 0.0)
-			var col := src_col.lerp(out_col.lightened(0.25), f)
-			var xf := Transform3D(basis, Vector3(slide, lift, 0))
 			if recipe.has("sharpen_tool"):
-				_edge_piece(b, recipe.out, f, xf)
+				_show_stroke(k, n, stone.x * 0.5 - 0.02, 0.04)
 			else:
-				_metal_piece(b, recipe.out, col, xf)
+				# For the last strokes it is turned end for end, the other side
+				# of the edge to the stone (flipping it over put the blade down
+				# inside the stone, out of sight).
+				var slide := 0.05 * (1.0 if k % 2 == 1 else -1.0) if k > 0 else 0.0
+				var basis := Basis(Vector3.UP, PI) if k >= n - 2 else Basis()
+				_metal_piece(b, recipe.out, src_col.lerp(out_col.lightened(0.25), f), Transform3D(basis, Vector3(slide, 0.044, 0)))
 			for i in k * 3:
 				b.blob(Vector3(_rng.randf_range(-0.45, 0.45) * stone.x, 0.042, _rng.randf_range(-0.42, 0.42) * stone.y), Vector3(0.008, 0.003, 0.008), 1, 4, Color(0.36, 0.35, 0.33), _rng, 0.2, "stone")
+		"pocket":
+			# The open case set down on the ground, the slip in it face up and
+			# wet: the tool's edge is drawn along the stone, never the case. A
+			# grey slurry builds up on it and runs off round the case.
+			b.box(Vector3(0, 0.012, 0), Vector3(0.13, 0.024, 0.045), Items.def("pocket_whetstone").color, Basis(), "wood")
+			Assets.whetstone_slip(b, Items.def("whetstone_slip").color, Vector3(0, 0.023, 0))
+			if k > 0:
+				b.box(Vector3(0, 0.0323, 0), Vector3(0.1, 0.0006, 0.022), Color(0.36, 0.36, 0.35), Basis(), "stone")
+			for i in k:
+				b.blob(Vector3(_rng.randf_range(-0.048, 0.048), 0.0328, _rng.randf_range(-0.01, 0.01)), Vector3(0.004, 0.0008, 0.003), 1, 5, Color(0.5, 0.5, 0.48), _rng, 0.2, "stone")
+				var a := _rng.randf() * TAU
+				b.blob(Vector3(cos(a) * 0.08, 0.001, sin(a) * 0.036), Vector3(0.005, 0.001, 0.004), 1, 5, Color(0.42, 0.42, 0.4), _rng, 0.2, "stone")
+			_show_stroke(k, n, 0.045, 0.0326)
+		"forge" when recipe.out in ["iron_nail", "iron_striker", "rough_iron_needle"]:
+			_small_iron_work(b, k, n, src_col, out_col)
 		"forge":
 			# Beaten out on the anvil's face with the copper (or iron)
 			# hammer: the lump gives way to the shape, scale flaking off.
@@ -2913,6 +3544,131 @@ func _anvil_work(b, k: int, n: int) -> void:
 			b.cylinder(Vector3(0, foot, 0), Vector3(0, foot + 0.025, 0), 0.002, 0.009, 6, steel.lightened(0.15), Color(-1, 0, 0), "metal")
 			b.cylinder(Vector3(0, foot + 0.025, 0), Vector3(0, foot + CHISEL_LEN, 0), 0.009, 0.009, 6, steel, steel.darkened(0.2), "metal")
 			_strike_with_hammer(foot + CHISEL_LEN)
+
+
+func _nail(b, col: Color, at: Vector3, basis := Basis()) -> void:
+	## One nail lying along z, its head toward the player.
+	b.cylinder(at + basis * Vector3(0, 0, 0.035), at + basis * Vector3(0, 0, -0.035), 0.0035, 0.001, 5, col, Color(-1, 0, 0), "metal")
+	b.cylinder(at + basis * Vector3(0, 0, 0.038), at + basis * Vector3(0, 0, 0.034), 0.008, 0.008, 6, col * 0.9, Color(-1, 0, 0), "metal")
+
+
+func _striker(b, col: Color, bend: float, xf := Transform3D.IDENTITY) -> void:
+	## The striker's bar, straight at bend 0, curled into its C at 1.
+	var curl := 0.045 * bend
+	var pts := [Vector3(-0.075 + 0.005 * bend, 0.012, curl), Vector3(-0.05, 0.012, -curl * 0.55), Vector3(0.05, 0.012, -curl * 0.55), Vector3(0.075 - 0.005 * bend, 0.012, curl)]
+	for i in pts.size():
+		pts[i] = xf * pts[i]
+	b.tube(pts, [0.009, 0.011, 0.011, 0.009], 6, [col])
+
+
+func _small_iron_work(b, k: int, n: int, src_col: Color, out_col: Color) -> void:
+	## Small ironwork struck out cold: nails drawn off the bar one by one
+	## and laid in a row, a striker's bar bent round into its C, a bar drawn
+	## out and split into two needles. Scale flakes off round the work.
+	var f := k / float(n)
+	var col := src_col.lerp(out_col, f)
+	match recipe.out:
+		"iron_nail":
+			# The bar wears down as the nails come off it.
+			var made := floori(15.0 * k / float(n))
+			var left := 1.0 - f
+			if left > 0.02:
+				b.box(Vector3(0.0, 0.012, -0.05), Vector3(0.2 * left, 0.022, 0.026), src_col, Basis(), "metal")
+			for i in made:
+				_nail(b, out_col, Vector3(-0.098 + i * 0.014, 0.004, 0.04))
+		"iron_striker":
+			_striker(b, col, f)
+		"rough_iron_needle":
+			# One short bar drawn out long and thin, then split in two.
+			var long := lerpf(0.06, 0.14, f)
+			var thick := lerpf(0.012, 0.003, f)
+			if f < 0.5:
+				b.box(Vector3(0, thick, 0), Vector3(long, thick * 2.0, thick * 2.0), col, Basis(), "metal")
+			else:
+				for z in [-0.008, 0.008]:
+					b.cylinder(Vector3(-long * 0.5, thick, z), Vector3(long * 0.5, thick, z), thick, thick * 0.4, 5, col, Color(-1, 0, 0), "metal")
+	for i in mini(k * 2, 30):
+		var a := _rng.randf() * TAU
+		var d := _rng.randf_range(0.09, 0.15)
+		b.blob(Vector3(cos(a) * d, 0.003, sin(a) * d), Vector3(0.007, 0.003, 0.005), 1, 4, Color(0.2, 0.18, 0.17), _rng, 0.3, "metal")
+	_strike_with_hammer(0.03)
+
+
+func _lantern_work(b, k: int, n: int) -> void:
+	## Two bars beaten out flat, the font raised, the hood raised beside it,
+	## the bars (or the iron one's six) set round and the hood folded on top,
+	## then the wick of string threaded through.
+	var iron: bool = recipe.out == "iron_lantern"
+	var col: Color = Items.def(recipe.out).get("color", COPPER)
+	var bar: String = recipe.in.keys()[0]
+	var s := floori(k * 8 / float(maxi(n, 1))) if k < n else 8
+	var sides := 6 if iron else 10
+	var skin := "solid" if iron else "metal"
+	if s >= 7:
+		Assets.lamp(b, col, false, iron)
+		if s >= 8:
+			var wick: Color = Items.def("string").color
+			b.cylinder(Vector3(0, 0.08, 0), Vector3(0, 0.11, 0), 0.004, 0.003, 4, wick, Color(-1, 0, 0), "fiber")
+		else:
+			b.tube([Vector3(0.12, 0.004, 0.06), Vector3(0.16, 0.004, 0.02), Vector3(0.2, 0.004, 0.07)], [0.003, 0.003, 0.003], 4, [Items.def("string").color], "fiber")
+		_strike_with_hammer(0.24)
+		return
+	# The bars still to beat, then the sheets they make.
+	for i in 2:
+		if s < i + 1:
+			b.box(Vector3(-0.08 + i * 0.16, 0.012, 0.09), Vector3(0.1, 0.024, 0.03), Items.def(bar).color, Basis(), "metal")
+		elif s < 3 + i * 2:
+			b.cylinder(Vector3(-0.08 + i * 0.16, 0, 0.06), Vector3(-0.08 + i * 0.16, 0.005, 0.06), 0.075, 0.075, sides, col * 0.9, col, skin)
+	if s >= 3:
+		# The font, rising.
+		var rise := clampf((s - 2) / 2.0, 0.3, 1.0)
+		b.lathe([Vector2(0.0, 0.0), Vector2(0.07, 0.0), Vector2(0.08, 0.04 * rise), Vector2(0.03 + 0.05 * (1.0 - rise), 0.08 * rise), Vector2(0.0, 0.08 * rise)], sides, col, skin, Vector3(-0.08, 0, -0.03))
+	if s >= 5:
+		# The hood, lying upside down beside it.
+		var rise := clampf((s - 4) / 2.0, 0.3, 1.0)
+		b.lathe([Vector2(0.0, 0.0), Vector2(0.03 + 0.04 * (1.0 - rise), 0.0), Vector2(0.07, 0.045 * rise), Vector2(0.075, 0.05 * rise), Vector2(0.0, 0.05 * rise)], sides, col, skin, Vector3(0.1, 0, -0.03))
+	_strike_with_hammer(0.09 if s < 5 else 0.06)
+
+
+func _copper_pot_work(b, k: int, n: int) -> void:
+	## Five bars beaten flat and riveted into one sheet, raised round and
+	## round into a deep pot, the rim rolled over; then the tripod's three
+	## boards pinned together and the cord tied to the pot's lugs.
+	var col: Color = Items.def("soup_pot_copper").get("color", COPPER)
+	var s := floori(k * 12 / float(maxi(n, 1))) if k < n else 12
+	var sc := 1.1
+	var flat := clampi(s, 0, 3)  # bars beaten flat so far (two at a time, then the last)
+	var bars := 5 - mini(flat * 2, 5)
+	for i in bars:
+		b.box(Vector3(-0.2 + i * 0.1, 0.012, 0.16), Vector3(0.05, 0.024, 0.11), Items.def("copper_bar").color, Basis(), "metal")
+	if s < 4:
+		# The flat sheets, side by side, then riveted into one.
+		for i in mini(flat * 2, 5):
+			b.box(Vector3(-0.12 + i * 0.06, 0.003, -0.04), Vector3(0.062, 0.006, 0.2), col * (0.95 + 0.05 * (i % 2)), Basis(), "metal")
+		_strike_with_hammer(0.03)
+		return
+	if s < 9:
+		# Raised a little deeper each round.
+		Assets.pot(b, col, sc, clampf((s - 3) / 5.0, 0.25, 0.9), Vector3(0, 0, -0.04), "metal")
+		_strike_with_hammer(0.19 * sc * clampf((s - 3) / 5.0, 0.25, 0.9))
+	else:
+		Assets.pot(b, col, sc, 1.0, Vector3(0, 0, -0.04), "metal")
+		if s < 10:
+			_strike_with_hammer(0.21 * sc)
+	# The tripod's boards, laid out, then pinned at the top; the cord.
+	var board: Color = Items.def("board").color * 0.85
+	for i in 3:
+		var turn := 0.0 if s < 10 else (i - 1) * 0.12
+		b.box(Vector3(0.36 + i * 0.07 - (0.0 if s < 10 else (i - 1) * 0.05), 0.012 + i * 0.024 * (1 if s >= 10 else 0), 0.0),
+				Vector3(0.06, 0.02, 0.6), board * (0.95 + 0.04 * i), Basis(Vector3.UP, turn), "wood")
+	if s >= 10:
+		b.cylinder(Vector3(0.35, 0.05, -0.26), Vector3(0.57, 0.05, -0.26), 0.01, 0.01, 5, Assets.WOOD, Color(-1, 0, 0), "wood")
+	if s >= 11:
+		for x in [-1.0, 1.0]:
+			b.blob(Vector3(x * 0.115 * sc, 0.17 * sc, -0.04), Vector3(0.015, 0.012, 0.014), 2, 5, col, null, 0.0, "metal")
+		b.tube([Vector3(-0.115 * sc, 0.17 * sc, -0.04), Vector3(0.0, 0.26, -0.04), Vector3(0.115 * sc, 0.17 * sc, -0.04)], [0.004, 0.004, 0.004], 4, [Assets.CORD], "fiber")
+	elif s >= 4:
+		b.tube([Vector3(0.22, 0.004, 0.2), Vector3(0.28, 0.004, 0.16), Vector3(0.3, 0.004, 0.22)], [0.004, 0.004, 0.004], 4, [Assets.CORD], "fiber")
 
 
 func _strike_with_hammer(top: float) -> void:
@@ -3061,6 +3817,9 @@ func _target(out: String, k: int) -> Vector3:
 	if out == "whetstone":
 		return Vector3(0.0, 0.14, 0.0)
 	match _anvil_work_kind(out):
+		"grind", "pocket" when recipe.has("sharpen_tool"):
+			# The end of the stone the next stroke goes to.
+			return Vector3(_stroke_dir(k) * _stroke_stone.x, _stroke_stone.y + 0.015, 0.0)
 		"grind":
 			return Vector3(0.0, 0.1, 0.0)
 		"forge", "chip":
@@ -3141,6 +3900,21 @@ func _target(out: String, k: int) -> Vector3:
 		"canteen":
 			return [Vector3(0.0, 0.06, 0.2), Vector3(0.0, 0.22, -0.08), Vector3(0.0, 0.12, -0.04), Vector3(0.07, 0.12, -0.04),
 					Vector3(0.0, 0.27, -0.08), Vector3(0.1, 0.3, -0.08)][mini(k, 5)]
+		"copper_lantern", "iron_lantern":
+			var s := floori(k * 8 / float(maxi(_drawn_steps().y, 1)))
+			return [Vector3(-0.08, 0.04, 0.09), Vector3(0.08, 0.04, 0.09), Vector3(-0.08, 0.05, -0.03), Vector3(-0.08, 0.1, -0.03),
+					Vector3(0.1, 0.05, -0.03), Vector3(0.1, 0.07, -0.03), Vector3(-0.08, 0.12, -0.03), Vector3(0, 0.14, 0)][mini(s, 7)]
+		"soup_pot_copper":
+			var s := floori(k * 12 / float(maxi(_drawn_steps().y, 1)))
+			if s < 3:
+				return Vector3(-0.15 + s * 0.15, 0.04, 0.16)
+			if s == 3:
+				return Vector3(0, 0.03, -0.04)
+			if s < 10:
+				return Vector3(0.1, 0.21 * 1.1 * clampf((s - 2) / 5.0, 0.3, 1.0), -0.04)
+			if s == 10:
+				return Vector3(0.43, 0.08, -0.26)
+			return Vector3(0.0, 0.27, -0.04)
 		"flask":
 			return [Vector3(0.12, 0.03, 0.12), Vector3(-0.12, 0.03, 0.12), Vector3(-0.1, 0.04, -0.05), Vector3(0.1, 0.04, -0.05),
 					Vector3(0.0, 0.18, -0.05), Vector3(0.0, 0.19, -0.05), Vector3(0.05, 0.1, -0.02), Vector3(0.0, 0.22, -0.05)][mini(k, 7)]
@@ -3154,7 +3928,7 @@ func _target(out: String, k: int) -> Vector3:
 			return Vector3(cos(a) * 0.125, 0.08 * (k + 1) / 4.0, sin(a) * 0.125)
 		"tuyere_unfired":
 			return [Vector3(0.05, 0.07, 0.14), Vector3(0.12, 0.08, 0), Vector3(0.21, 0.06, 0)][mini(k, 2)]
-		"mould_axe_unfired", "mould_knife_unfired", "mould_spear_unfired", "mould_hammer_unfired", "mould_saw_unfired", "mould_shovel_unfired", "mould_bar_unfired", "mould_hook_unfired", "mould_beads_unfired":
+		"mould_axe_unfired", "mould_knife_unfired", "mould_spear_unfired", "mould_hammer_unfired", "mould_saw_unfired", "mould_shovel_unfired", "mould_bar_unfired", "mould_hook_unfired", "mould_beads_unfired", "mould_nail_unfired":
 			# The clay, the kneaded lump, then along the hollow as it is cut.
 			var hollow: Array = Assets.mould_hollow(Assets.mould_kind(recipe.out))
 			if k < 2 or hollow.is_empty():
@@ -3177,6 +3951,8 @@ func _target(out: String, k: int) -> Vector3:
 			if k < melt[1]:
 				return Vector3(0, 0.07, 0)
 			return Vector3(0, 0.07, 0.2)
+		"vessel_open_barrel", "vessel_sealed_barrel":
+			return _barrel_target(_barrel_stage(k, _drawn_steps().y))
 		"charcoal_clamp":
 			# The middle of the pit to dig it, the next log's place, then the
 			# next patch of clay.
@@ -3236,7 +4012,7 @@ func _target(out: String, k: int) -> Vector3:
 			if k == 0:
 				return Vector3(0.15, 0.02, 0)
 			return Assets.on_sheet(BLUEPRINT_AT, [Vector2(0.0, -0.14), Vector2(0.0, 0.14), Vector2(0.14, 0.08)][mini(k - 1, 2)]) + Vector3(0, 0.005, 0)
-		"blueprint_softwood_house", "blueprint_dock":
+		"blueprint_softwood_house", "blueprint_dock", "blueprint_outpost", "blueprint_dock_house", "blueprint_hardwood_house":
 			if k in recipe.get("sharpen", []):
 				return Vector3(0.15, 0.02, 0)
 			var g: int = k - recipe.get("sharpen", []).filter(func(s): return s < k).size()
@@ -3250,6 +4026,23 @@ func _target(out: String, k: int) -> Vector3:
 			return Vector3(-0.19, 0.02, -0.16 + k * 0.045)
 		"pot_sealed":
 			return [Vector3(0.0, 0.23, 0.0), Vector3(0.086, 0.19, 0.0), Vector3(-0.086, 0.19, 0.0)][mini(k, 2)]
+		"mattress":
+			var st := _stage(k, _drawn_steps().y, 8)
+			if st < 3:
+				return Vector3(-0.36 + 0.72 * (st + 1) / 3.0, 0.03, 0)
+			if st < 6:
+				return Vector3(0.3, 0.06, 0.3) if st == 3 else Vector3(0, 0.16, 0)
+			return Vector3(0.0, 0.16, 0.11) if st == 6 else Vector3(0.24, 0.16, 0)
+		"framed_pack":
+			var st := _stage(k, _drawn_steps().y, 6)
+			return [Vector3(0.42, 0.14, 0.0), Vector3(0.19, 0.25, -0.1), Vector3(0.19, 0.25, 0.14), Vector3(0, 0.27, -0.3),
+					Vector3(-0.3, 0.06, 0.0), Vector3(0.3, 0.06, 0.0)][mini(st, 5)]
+		"fire_striker":
+			var st := _stage(k, _drawn_steps().y, 4)
+			return Vector3(0.0, 0.05, 0.012) if st == 0 else Vector3(0.0, 0.05, -0.012)
+		"suture_kit":
+			var st := _stage(k, _drawn_steps().y, _suture_steps())
+			return Vector3(0.06, 0.03, -0.03) if st == 0 else Vector3(0.0, 0.05, 0.0)
 		"keycard_jr":
 			return Vector3(-0.13, 0.004 * (Items.recipe_steps(recipe) - k), 0)
 		"beam_segment":
@@ -3259,6 +4052,8 @@ func _target(out: String, k: int) -> Vector3:
 		"smashed_native_copper", "stone_grit", "crushed_copper_ore":
 			# On top of the lump, which shrinks as it is beaten.
 			return Vector3(0, 0.08 * (1.0 - k / float(Items.recipe_steps(recipe)) * 0.7) * 1.6, 0)
+	if _built_parts().has("parts"):
+		return _parts_target(k)
 	return Vector3(0, 0.05, 0)
 
 

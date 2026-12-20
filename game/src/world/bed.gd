@@ -27,13 +27,3 @@ func use_interact(player: Node) -> void:
 
 func haul_radius() -> float:
 	return 1.1
-
-
-func set_hauled(by: Node3D) -> void:
-	super(by)
-	loose = true
-
-
-func from_dict(d: Dictionary) -> void:
-	super(d)
-	loose = true

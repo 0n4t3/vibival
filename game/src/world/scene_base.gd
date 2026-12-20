@@ -1,6 +1,7 @@
 extends Node3D
 ## Shared setup for playable scenes: player, HUD, inventory, pause and death.
 
+const Footprint := preload("res://src/world/footprint.gd")
 const Player := preload("res://src/player/player.gd")
 const Hud := preload("res://src/ui/hud.gd")
 const InventoryUI := preload("res://src/ui/inventory_ui.gd")
@@ -114,6 +115,13 @@ func _show_touch() -> void:
 
 func _input(event: InputEvent) -> void:
 	if player == null or pause.visible:
+		return
+	if event is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit:
+		# Typing in a text box (the recipe book's search): keys are letters,
+		# and Esc only leaves the box.
+		if event.is_action_pressed("pause"):
+			get_viewport().gui_get_focus_owner().release_focus()
+			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("pause"):
 		if work:
@@ -654,6 +662,9 @@ func bench_blocker(at: Vector3, yaw: float, exclude: Array = []) -> String:
 	q.exclude = exclude
 	if not get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
 		return "room to build (something is in the way)"
+	var there: Node3D = Footprint.in_the_way(get_tree(), Footprint.box(Assets.BENCH_SIZE, Vector3(at.x, hi, at.z), yaw))
+	if there:
+		return "room to build (the %s is in the way)" % Footprint.name_of(there)
 	return ""
 
 

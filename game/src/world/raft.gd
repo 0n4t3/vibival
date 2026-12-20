@@ -81,6 +81,7 @@ const PARTS := [
 ]
 
 var tied := true
+var _line_tied := true       # whether its line was last drawn made fast
 var rider: Node3D = null
 var push := Vector3.ZERO     # which way the rider poles this frame (world, 0..1 long)
 var vel := Vector3.ZERO
@@ -109,6 +110,7 @@ var _yaw := 0.0
 var _scan_t := 0.0
 var _roll_t := 0.0
 var _rng := RandomNumberGenerator.new()
+var _retie := false          # loaded tied: settle onto its berth once what's aboard is found
 
 
 func parts() -> Array:
@@ -159,7 +161,7 @@ func step_how(id: String, k: int) -> String:
 		"line":
 			return "Tie the line to the raft." if k == 0 else "Make it fast to the mooring post."
 		"launch":
-			return "Heave it down the rollers."
+			return ["Wedge the rollers under the bow.", "Heave it down the rollers.", "Push it off into the water."][mini(k, 2)]
 	return ""
 
 
@@ -176,10 +178,17 @@ func face_point(_p: Dictionary) -> Vector3:
 func marker(id: String, k: int) -> Vector3:
 	if id.begins_with("log"):
 		var i := int(id.substr(4))
-		return to_global(Vector3(_log_x(i), 0.3, lerpf(-0.6, 0.6, k / 2.0)))
+		return to_global(Vector3(_log_x(i) + _log_roll(i, k + 1 if k < 2 else 2), 0.3, 0.0))
 	if id == "launch":
 		return to_global(Vector3(0, 0.4, lerpf(0.6, -0.6, k / 2.0)))
 	return super(id, k)
+
+
+func _log_roll(i: int, k: int) -> float:
+	## How far out a deck log still lies after k of its steps: set on the
+	## rollers beside the others, rolled down against them, then squared up.
+	var out := signf(_log_x(i)) if _log_x(i) != 0.0 else 1.0
+	return out * ([0.0, 0.95, 0.3, 0.0][clampi(k, 0, 3)])
 
 
 func _log_x(i: int) -> float:
@@ -330,6 +339,10 @@ func _surface(p: Vector3) -> float:
 
 func _settle() -> void:
 	## Its height: afloat, or lying on the ground and leaning with it.
+	if tied != _line_tied:
+		_line_tied = tied
+		if complete() and not preview:
+			_rebuild.call_deferred()
 	if tied:
 		_rest_at = Vector3.INF
 		_bed = _water()
@@ -349,11 +362,21 @@ func _settle() -> void:
 
 
 func _drop_gone() -> void:
+	## Lets go of what was used up, lifted off in someone's arms or slid onto
+	## a handcart: it no longer rides here.
 	for i in sacks.size():
-		if sacks[i] != null and (not is_instance_valid(sacks[i]) or sacks[i].is_queued_for_deletion()):
+		if sacks[i] != null and _gone(sacks[i]):
 			sacks[i] = null
-	if cargo != null and (not is_instance_valid(cargo) or cargo.is_queued_for_deletion() or cargo.get("hauled_by") != null):
+	if cargo != null and _gone(cargo):
 		cargo = null
+
+
+func _gone(n) -> bool:
+	return not is_instance_valid(n) or n.is_queued_for_deletion() or n.get("hauled_by") != null or _on_cart(n)
+
+
+func _on_cart(n: Node) -> bool:
+	return get_tree().get_nodes_in_group("handcarts").any(func(c): return n in c.cargo)
 
 
 func _adopt() -> void:
@@ -362,9 +385,11 @@ func _adopt() -> void:
 	_drop_gone()
 	if hauled_by != null:
 		return  # dragged over something lying on the ground, it doesn't pick it up
+	for c in get_tree().get_nodes_in_group("handcarts"):
+		c.settle_load()  # after a load, what lies on a cart here is the cart's
 	var dry := beached()
 	for s in get_tree().get_nodes_in_group("stashes"):
-		if s in sacks or s.is_queued_for_deletion() or not over(s.global_position, 0.1) \
+		if s in sacks or _gone(s) or not over(s.global_position, 0.1) \
 				or absf(s.global_position.y - (global_position.y + TOP)) > 0.7 or (dry and not _up_on_deck(s)):
 			continue
 		var spot := free_spot(s.global_position)
@@ -374,7 +399,7 @@ func _adopt() -> void:
 	if cargo == null:
 		for g in CARGO_GROUPS:
 			for n in get_tree().get_nodes_in_group(g):
-				if n.is_queued_for_deletion() or n.get("hauled_by") != null or not over(n.global_position, -0.1) \
+				if n in sacks or _gone(n) or not over(n.global_position, -0.1) \
 						or absf(n.global_position.y - (global_position.y + TOP)) > 0.9 or (dry and not _up_on_deck(n)):
 					continue
 				cargo = n
@@ -408,6 +433,9 @@ func _physics_process(delta: float) -> void:
 	if _scan_t <= 0.0:
 		_scan_t = 0.5
 		_adopt()
+		if _retie:
+			_retie = false
+			_move_to_berth()
 	else:
 		_drop_gone()
 	if rider and (not is_instance_valid(rider) or rider.riding != self):
@@ -567,8 +595,33 @@ func _dock_near() -> Node3D:
 	return null
 
 
+func _move_to_berth() -> void:
+	## A raft saved tied up near a dock house goes to where its berth is now
+	## (the berth moved to the foot of the water stairs).
+	for h in Game.houses:
+		if is_instance_valid(h) and h.has_method("berth") and h.complete():
+			var d: float = h.berth().distance_to(global_position)
+			if d > 0.05 and d < TIE_REACH:
+				tie_up(h)
+				return
+
+
+func _mooring_at() -> Vector3:
+	## The mooring post it lies tied up by (local, where the line goes round
+	## it), or INF if there is none near.
+	if not is_inside_tree():
+		return Vector3.INF
+	for d in Game.docks + Game.houses:
+		if is_instance_valid(d) and d.has_method("mooring_point") and d.built.has("mooring"):
+			var at: Vector3 = to_local(d.mooring_point())
+			if Vector2(at.x, at.z).length() < 3.5:
+				return at
+	return Vector3.INF
+
+
 func tie_up(dock: Node3D) -> void:
 	tied = true
+	_line_tied = false  # drawn again, to the post here
 	grounded = false
 	vel = Vector3.ZERO
 	global_position = dock.berth()
@@ -657,7 +710,7 @@ func haul_follow(p: Node3D) -> void:
 	## Trails behind whoever drags it. Where it can't go it stays, and holds
 	## them back at arm's length.
 	if p.water_depth() > WADE:
-		p.put_down()
+		p.put_down(true)
 		Game.notify("It's too deep to stand: you let go of the raft.")
 		return
 	var to := p.global_position - global_position
@@ -846,19 +899,31 @@ func _outline_shapes() -> Array:
 	return [_box_shape(Vector3(HALF.x * 2.0, 0.5, HALF.y * 2.0), Vector3(0, 0.1, 0))]
 
 
+func _shapes(id: String) -> Array:
+	## Once launched, its deck can be walked on (from a dock house's water
+	## stairs, or the shallows) as well as boarded.
+	if id == "launch":
+		return [_box_shape(Vector3(HALF.x * 2.0, 0.2, HALF.y * 2.0), Vector3(0, TOP - 0.1, 0))]
+	return []
+
+
 func _pieces(id: String, _k: int) -> Array:
 	var out := []
 	var cal: Color = Items.def("board_calamites").color
 	if id.begins_with("log"):
 		var i := int(id.substr(4))
-		var x := _log_x(i)
+		var x := _log_x(i) + _log_roll(i, _k)
+		var skew := 0.12 if _k == 2 else 0.0   # rolled down, not yet squared up
 		var stripped: bool = built.get(id, {}).has("log_stripped")
-		out.append_array(_log_pieces(0, Vector3(x, 0.04, -HALF.y), Vector3(x, 0.04, HALF.y), Assets.LOG_R, stripped))
+		var half := Vector3(sin(skew), 0, cos(skew)) * HALF.y
+		out.append_array(_log_pieces(0, Vector3(x, 0.04, 0) - half, Vector3(x, 0.04, 0) + half, Assets.LOG_R, stripped))
 		return out
 	match id:
 		"cross":
 			for j in 3:
-				out.append(_box(j, Vector3(0, 0.2, (j - 1) * 0.72), Vector3(HALF.x * 2.0, 0.045, 0.2), cal * _shade(j)))
+				# Laid a little askew until the last step squares them up.
+				var skew := 0.0 if _k >= 4 else 0.06 * (j - 1) + 0.03
+				out.append(_box(j, Vector3(0, 0.2, (j - 1) * 0.72), Vector3(HALF.x * 2.0, 0.045, 0.2), cal * _shade(j), "wood", Basis(Vector3.UP, skew)))
 		"lashing":
 			for j in 6:
 				var x := _log_x(j)
@@ -867,7 +932,18 @@ func _pieces(id: String, _k: int) -> Array:
 			out.append_array(_lash(6, Vector3(_log_x(0), 0.1, 0), Vector3.BACK, Assets.LOG_R + 0.035))
 			out.append_array(_lash(7, Vector3(_log_x(5), 0.1, 0), Vector3.BACK, Assets.LOG_R + 0.035))
 		"line":
-			out.append(_cyl(0, Vector3(-HALF.x + 0.05, 0.22, -HALF.y + 0.1), Vector3(-HALF.x - 0.5, 0.3, -HALF.y - 0.3), 0.012, Assets.CORD, "fiber", -1.0, 5))
+			# Slack from the corner to the post it is tied up at; coiled on the
+			# corner of the deck once cast off.
+			var from := Vector3(-HALF.x + 0.05, 0.22, -HALF.y + 0.1)
+			var post := _mooring_at() if tied else Vector3.INF
+			if post.is_finite():
+				var low := (from + post) * 0.5 - Vector3(0, 0.06 * from.distance_to(post), 0)
+				out.append(_cyl(0, from, low, 0.012, Assets.CORD, "fiber", -1.0, 5))
+				out.append(_cyl(1, low, post, 0.012, Assets.CORD, "fiber", -1.0, 5))
+			else:
+				for j in 3:
+					var y := TOP + 0.01 + j * 0.022
+					out.append(_cyl(mini(j, 1), from + Vector3(0.14, y - from.y, 0.14), from + Vector3(0.14, y - from.y + 0.018, 0.14), 0.12 - j * 0.012, Assets.CORD * (1.0 - 0.08 * (j % 2)), "fiber", -1.0, 12))
 			out.append_array(_lash(1, Vector3(-HALF.x + 0.08, 0.22, -HALF.y + 0.12), Vector3.UP, 0.05))
 		"launch":
 			for j in 3:
@@ -890,6 +966,7 @@ func from_dict(d: Dictionary) -> void:
 	super(d)
 	_yaw = float(d.get("yaw", 0.0))
 	tied = bool(d.get("tied", true))
+	_retie = tied
 	var t = d.get("tilt", [])
 	if t is Array and t.size() == 2:
 		tilt = Vector2(float(t[0]), float(t[1])).limit_length(1.0)

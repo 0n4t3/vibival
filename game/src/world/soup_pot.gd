@@ -76,6 +76,7 @@ const HEIGHT := 0.19 * SCALE
 
 var rain_day := -1                     # the game day rain_caught counts
 var rain_caught := 0.0                 # servings of rain caught that day (RAIN_DAY_CAP)
+var _rain_t := 0.0                     # seconds of rain toward the next serving
 var item_id := "soup_pot"
 var water := 0.0           # servings of liquid in it (up to SERVINGS)
 var dirty := false         # swamp water, not yet boiled
@@ -274,22 +275,31 @@ func catch_rain(dt: float) -> void:
 	## a roof, it gains a serving of clean rain water every RAIN_EVERY seconds,
 	## never past capacity(). Rain thins a soup out; swamp water in it stays
 	## swamp water.
+	## The rain gathers a whole serving at a time: a trickle in an empty pot
+	## would otherwise fill a whole pot or canteen dipped in it, again and again.
 	if not fired_pot() or hauled_by != null or water >= capacity() - 0.001 or Game.sheltered(global_position):
+		_rain_t = 0.0
 		return
 	if Game.day() != rain_day:
 		rain_day = Game.day()
 		rain_caught = 0.0
 	if rain_caught >= RAIN_DAY_CAP:
+		_rain_t = 0.0
 		return  # it has caught its two servings today
-	var was := servings()
+	_rain_t += dt
+	if _rain_t < RAIN_EVERY:
+		return
 	if is_empty():
 		dirty = false
 		fresh_at = Game.time
-	var add := minf(minf(dt / RAIN_EVERY, RAIN_DAY_CAP - rain_caught), capacity() - water)
-	water += add
-	rain_caught += add
-	if servings() != was:
-		_refresh()
+	while _rain_t >= RAIN_EVERY and water < capacity() - 0.001 and rain_caught < RAIN_DAY_CAP:  # a long step (sleep) adds every serving it earned
+		_rain_t -= RAIN_EVERY
+		var add := minf(minf(1.0, RAIN_DAY_CAP - rain_caught), capacity() - water)
+		water += add
+		rain_caught += add
+	if water >= capacity() - 0.001:
+		_rain_t = 0.0
+	_refresh()
 
 
 func spill() -> bool:

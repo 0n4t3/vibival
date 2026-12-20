@@ -20,7 +20,7 @@ extends Node
 ## --woodwork=fell|buck|strip|shorten|hew|split kneels at the first piece and begins it),
 ## --bench=tool,tool puts a workbench in front of you with those tools on its rack
 ## (--at-bench works at it, --lay=item:n,... lays those out on it, and --make=item lays out what that recipe needs and begins it),
-## --vessel[=open|sealed|brew|salt|pickled] puts a fermentation vessel in front
+## --vessel[=open|sealed|brew|salt|pickled|barrel|sealed-barrel] puts a fermentation vessel in front
 ## of you (empty, or with a brew, salted food or pickles in it),
 ## --soup-pot[=soup|water|empty|unfired] hangs a soup pot (of boiling soup by
 ## default) over a lit campfire 3 m in front of you (--carry picks it up),

@@ -5,6 +5,7 @@ extends Control
 ## switch damage, needs and hostility off, and sleep or save on the spot. The
 ## game is paused while it is open.
 
+const Footprint := preload("res://src/world/footprint.gd")
 signal closed
 
 const Creature := preload("res://src/creatures/creature.gd")
@@ -256,7 +257,7 @@ func _give() -> void:
 		fwd.y = 0.0
 		for i in n:
 			var at: Vector3 = p.global_position + fwd.normalized() * (1.4 + 0.9 * i)
-			world.add_carried(id, Vector3(at.x, world.floor_height(at + Vector3(0, 1, 0)), at.z), p.rotation.y)
+			Footprint.make_room(world, world.add_carried(id, Vector3(at.x, world.floor_height(at + Vector3(0, 1, 0)), at.z), p.rotation.y))
 		_say("Put %d %s in front of you." % [n, Items.item_name(id)])
 		return
 	var left: int = Game.inventory.add(id, n)

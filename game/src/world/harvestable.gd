@@ -5,7 +5,8 @@ extends StaticBody3D
 ## A planted kind with `fed_regrow` grows back in that many days instead if
 ## compost is worked in round it within FED_WITHIN of it being picked.
 ## A kind with `dig` can be dug up with a shovel or cut down with an axe (or
-## the stone mattock, slowly; `dig_hits` swings): either way it is
+## the stone mattock, slowly; `dig_hits` swings; a rotting log takes an axe,
+## `dig_tags`, and is hacked apart to clear it): either way it is
 ## gone for good (Game.taken, so its chunk never makes it again), giving `dig`
 ## and, if it is ripe (not picked clean), a roll of its `dig_ripe` yield and
 ## its `dig_ready` items too.
@@ -41,7 +42,10 @@ const KINDS := {
 		"yield": {"frond": [1, 2], "plant_fiber": [1, 2]}, "regrow": [3.0, 3.0], "radius": 0.6, "height": 1.5, "trunk_r": 0.45},
 	"rotting_log": {"name": "Rotting Log", "verb": "Search log", "mesh": "rotting_log", "bare": "",
 		"yield": {"grub": [1, 3], "tinder": [1, 2], "stick": [0, 2]}, "regrow": [1.5, 2.5],
-		"keep": true, "radius": 0.5, "height": 0.4, "length": 4.4},
+		"keep": true, "radius": 0.5, "height": 0.4, "length": 4.4,
+		# An axe hacks it apart to clear it away for good (not a shovel).
+		"dig": {"tinder": 1, "stick": 2}, "dig_ready": {"grub": 1}, "dig_hits": 4, "dig_tags": ["chop"],
+		"dig_words": ["You hack at the rotting log (%d / %d).", "You hack the rotting log apart and clear it away"]},
 	"clay_bank": {"name": "Clay Bank", "verb": "Dig clay", "mesh": "clay_bank", "bare": "",
 		"yield": {"clay": [2, 4]}, "shovel_bonus": "clay", "regrow": [1.5, 2.5], "keep": true, "radius": 1.0, "height": 0.2},
 	# Green-stained copper ore in the islands' rock (outcrop.gd, metals.md):
@@ -116,8 +120,13 @@ func _refresh() -> void:
 		_mesh.visible = true
 	elif def.bare != "":
 		_mesh.mesh = Assets.mesh(def.bare)
+	elif def.get("keep", false):
+		# A searched log or dug bank looks just the same while it fills up
+		# again (made fresh by a chunk or a load, it has no mesh yet).
+		_mesh.mesh = Assets.mesh(def.mesh)
+		_mesh.visible = true
 	else:
-		_mesh.visible = def.get("keep", false)
+		_mesh.visible = false
 
 
 func growing() -> bool:
@@ -187,6 +196,10 @@ func regrow_time() -> float:
 func prompt(_player: Node) -> String:
 	var def: Dictionary = KINDS[kind]
 	var held: String = Game.inventory.held_id()
+	if def.has("dig_words") and Items.works_on(held, dug_by()):
+		# Searched or not, it can still be hacked apart.
+		var hack := "swing the %s to hack it apart and clear it" % Items.tool_word(held)
+		return "%s [E]   (%s)" % [def.verb, hack] if is_ready() else "%s (searched): %s" % [def.name, hack]
 	if def.has("dig") and Items.works_on(held, dug_by()):
 		return "%s: swing the %s to %s%s" % [def.name, Items.tool_word(held), "cut it down" if Items.tool_word(held) == "axe" else "dig it up, roots and all", "" if is_ready() else " (picked clean)"]
 	if not is_ready():
@@ -243,8 +256,9 @@ func interact(_player: Node) -> void:
 
 
 func dug_by() -> Array:
-	## A plant is dug up with a shovel or cut down with an axe, alike.
-	return ["chop", "dig"]
+	## A plant is dug up with a shovel or cut down with an axe, alike; a
+	## rotting log is only hacked apart with an axe (`dig_tags`).
+	return KINDS[kind].get("dig_tags", ["chop", "dig"])
 
 
 func dig(slow := false) -> void:
@@ -259,8 +273,12 @@ func dig(slow := false) -> void:
 	var need := int(def.get("dig_hits", 1))
 	if slow:
 		need = ceili(need * Items.SLOW_DIG)
+	var words_for: Array = def.get("dig_words", [])
 	if _dug < need:
-		Game.notify("You dig around the %s's roots (%d / %d)." % [def.name.to_lower(), _dug, need])
+		if not words_for.is_empty():
+			Game.notify(words_for[0] % [_dug, need])
+		else:
+			Game.notify("You dig around the %s's roots (%d / %d)." % [def.name.to_lower(), _dug, need])
 		return
 	var got := {}
 	for id in def.dig:
@@ -289,5 +307,8 @@ func dig(slow := false) -> void:
 		Game.taken[uid] = true
 	Game.harvested.erase(uid)
 	Sfx.play_at("thud", global_position, -6.0)
-	Game.notify("You dig up the %s: %s." % [def.name.to_lower(), ", ".join(words)])
+	if not words_for.is_empty():
+		Game.notify("%s%s." % [words_for[1], ": " + ", ".join(words) if not words.is_empty() else ""])
+	else:
+		Game.notify("You dig up the %s: %s." % [def.name.to_lower(), ", ".join(words)])
 	queue_free()

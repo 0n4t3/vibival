@@ -344,6 +344,17 @@ func _dev_wood() -> void:
 			var bits: PackedStringArray = ids[i].split(":")
 			if Items.exists(bits[0]):
 				add_log(bits[0], at - side * 1.5 + fwd * i * 0.6, atan2(-side.z, side.x), bits[1] if bits.size() > 1 else Assets.LOG_KIND)
+	if Game.dev.has("cart-load"):
+		# --cart-load=log:calamites*6,short_log  a handcart ahead, loaded.
+		var cart := add_handcart(at + fwd * 1.5, player.rotation.y + PI * 0.5)
+		for spec in Game.dev["cart-load"].split(","):
+			var times: PackedStringArray = spec.split("*")
+			var bits: PackedStringArray = times[0].split(":")
+			for n in (int(times[1]) if times.size() > 1 else 1):
+				if Items.exists(bits[0]):
+					var lg := add_log(bits[0], cart.global_position, 0.0, bits[1] if bits.size() > 1 else Assets.LOG_KIND)
+					if cart.has_room_for(lg):
+						cart.stow(lg)
 	if Game.dev.has("stack"):
 		var i := 0
 		for spec in Game.dev["stack"].split(","):
@@ -369,11 +380,13 @@ func _dev_wood() -> void:
 		if Game.dev.has("carry"):
 			player.start_haul.call_deferred(sp)
 	if Game.dev.has("vessel"):
-		# --vessel=open|sealed|brew|salt|pickled|open-unfired|sealed-unfired puts
-		# one in front of you.
+		# --vessel=open|sealed|brew|salt|pickled|open-unfired|sealed-unfired|barrel|sealed-barrel
+		# puts one in front of you.
 		var vk: String = Game.dev["vessel"]
 		var vp := at
 		var vid := "vessel_open" if vk in ["1", "open", "pickled", "open-unfired"] else "vessel_sealed"
+		if vk.ends_with("barrel"):
+			vid = "vessel_sealed_barrel" if vk == "sealed-barrel" else "vessel_open_barrel"
 		var v := add_vessel(vid + ("_unfired" if vk.ends_with("-unfired") else ""), vp, player.rotation.y)
 		if vk in ["brew", "salt", "pickled"]:
 			v.water = 8
@@ -440,6 +453,26 @@ func _dev_wood() -> void:
 				var u := h.to_global(Vector3(0.6, 0, 0.2))
 				player.global_position = Vector3(u.x, ground_height(u.x, u.z), u.z)
 		_calm_until = INF
+	if Game.dev.has("end-house"):
+		# --end-house=hardwood_house: finished on the ground ahead, you in
+		# front of it (--end-house-in: inside, facing the front windows).
+		var kind: String = Game.dev["end-house"]
+		for i in 400:
+			var spot := end_house_spot(kind, player)
+			if spot.why == "":
+				var h := add_end_house(kind, spot.at, spot.yaw)
+				h.build_to(h.parts().size())
+				var inside: bool = Game.dev.has("end-house-in")
+				player.global_position = h.to_global(Vector3(-2.5, 0.05, 0.6) if inside else Vector3(-2.5, 0.05, 4.6))
+				player.rotation.y = h.rotation.y + (PI if inside else 0.0)
+				_calm_until = INF
+				break
+			player.rotation.y += 0.7
+			if i % 9 == 8:
+				var q := player.global_position + Vector3(cos(i * 0.9), 0, sin(i * 0.9)) * 12.0
+				player.global_position = Vector3(q.x, ground_height(q.x, q.z) + 0.05, q.z)
+	if Game.dev.has("dock-house"):
+		_dev_dock_house.call_deferred()
 	if Game.dev.has("dock"):
 		# --dock=N: a dock site on the nearest shore with its first N parts
 		# built, you at its land end; --dock-work kneels to build the next part
@@ -659,9 +692,20 @@ func place(kind: String, pos: Vector3, item := "") -> bool:
 	if h < 0.05:
 		Game.notify("The ground here is too wet for a fire.")
 		return false
+	if not _room_to_place(Vector3(0.75, 0.4, 0.75), Vector3(pos.x, h, pos.z)):
+		return false
 	_add_fire(Vector3(pos.x, h, pos.z), 480.0, false)
 	Sfx.play("craft", -4.0)
 	return true
+
+
+func _room_to_place(size: Vector3, at: Vector3) -> bool:
+	## Whether something this big can be set down there; says what is in the
+	## way if not.
+	var there: Node3D = Footprint.in_the_way(get_tree(), Footprint.box(size, at, player.rotation.y))
+	if there:
+		Footprint.say(there)
+	return there == null
 
 
 func mark_waypoint(at: Vector3) -> void:
@@ -726,6 +770,9 @@ func _place_stash(pos: Vector3, sack := "fiber_sack") -> bool:
 	if h < -0.2:
 		Game.notify("The water would soak the sack. Set it down on firmer ground.")
 		return false
+	var size: Vector3 = Assets.mesh("stash" if sack == "fiber_sack" else "stash_" + sack).get_aabb().size
+	if not _room_to_place(size, Vector3(pos.x, maxf(h, 0.0), pos.z)):
+		return false
 	var s := _add_stash(Vector3(pos.x, maxf(h, 0.0) - 0.05, pos.z))
 	s.set_sack(sack)
 	s.rotation.y = player.rotation.y
@@ -741,6 +788,8 @@ func _place_compost(pos: Vector3) -> bool:
 	if h < Terrain.WATER + 0.05:
 		Game.notify("The ground here is too wet for a compost basket.")
 		return false
+	if not _room_to_place(Vector3(Assets.COMPOST_W, Assets.COMPOST_H, Assets.COMPOST_W), Vector3(pos.x, h, pos.z)):
+		return false
 	var c := add_compost(Vector3(pos.x, h - 0.03, pos.z))
 	c.rotation.y = player.rotation.y
 	Sfx.play("craft", -4.0)
@@ -755,6 +804,8 @@ func _place_snare(pos: Vector3) -> bool:
 	if h < Terrain.WATER + 0.05:
 		Game.notify("The ground here is too wet for a snare. Set it on dry land.")
 		return false
+	if not _room_to_place(Vector3(0.4, 0.4, 0.6), Vector3(pos.x, h, pos.z)):
+		return false
 	add_trap("snare", Vector3(pos.x, h, pos.z), player.rotation.y + PI * 0.5)  # the noose facing you, the bait beyond it
 	Sfx.play("rustle", -6.0)
 	Game.notify("You set the snare. Kneel at it (C) to bait it.")
@@ -767,6 +818,7 @@ func _place_bedroll() -> bool:
 	var fwd := -player.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
+	var there: Node3D = null
 	for d in [1.0, 0.6, 0.0]:
 		var at: Vector3 = player.global_position + fwd * d
 		var h := house_at(at)
@@ -775,12 +827,19 @@ func _place_bedroll() -> bool:
 		if h.built.has("fireplace") and Vector2(at.x - h.hearth_point().x, at.z - h.hearth_point().z).length() < 1.0:
 			Game.notify("Not in the fireplace. Set the bedroll down somewhere else in the room.")
 			return false
+		var by: Node3D = Footprint.in_the_way(get_tree(), Footprint.box(Vector3(Bedroll.LENGTH, 0.3, 0.3), Vector3(at.x, h.floor_top(at), at.z), player.rotation.y))
+		if by:
+			there = by
+			continue
 		var b := add_bedroll(Vector3(at.x, h.floor_top(at), at.z))
 		b.rotation.y = player.rotation.y + PI * 0.5  # lying across your view
 		Sfx.play("rustle", -6.0)
 		Game.notify("You set the bedroll down. Look at it: %s to sleep, %s to save the game." \
 				% [Settings.button_name("sleep"), Settings.button_name("interact")])
 		return true
+	if there:
+		Footprint.say(there)
+		return false
 	Game.notify("Set the bedroll down on the floor inside your house.")
 	return false
 
@@ -1218,7 +1277,7 @@ func _spawn_creatures() -> void:
 			continue
 		if c.expired() and not c.is_queued_for_deletion():
 			if player.hauling == c:
-				player.put_down()
+				player.put_down(true)
 			c.queue_free()
 			continue
 		if not c.dead:
@@ -1877,7 +1936,17 @@ func sleep_risk(pos: Vector3) -> Dictionary:
 	if Game.island_safe(pos) or Game.dock_safe(pos):
 		# Nothing big lies in the water round an island or a finished dock.
 		amph = 0.0
-		feel[0] = "Nothing big lives in the water here." if Game.island_safe(pos) else "Nothing will come out of the water among the dock's spiked piles."
+		var by_house := false
+		for gh in Game.houses:
+			if is_instance_valid(gh) and gh.has_method("guards") and gh.guards(pos) and gh.get("type") != "dock_house":
+				by_house = true
+		if Game.island_safe(pos):
+			feel[0] = "Nothing big lives in the water here."
+		elif by_house:
+			feel[0] = "Animals keep clear of the house."
+			pred = 0.0
+		else:
+			feel[0] = "Nothing will come out of the water among the dock's spiked piles."
 	var leeches := d_water < 15.0
 	if Game.sheltered(pos):
 		# Up off the ground behind walls, under a roof: nothing bites, no leeches.
@@ -2026,7 +2095,7 @@ func _on_land(pos: Vector3) -> bool:
 func stack_near(id: String, pos: Vector3, kind := "") -> Node3D:
 	for st in get_tree().get_nodes_in_group("stacks"):
 		if st.item_id == id and st.kind == kind and not st.is_queued_for_deletion() \
-				and Vector2(st.global_position.x - pos.x, st.global_position.z - pos.z).length() < Stack.REACH:
+				and st.reach_to(pos) < Stack.REACH:
 			return st
 	return null
 
@@ -2167,6 +2236,12 @@ func _place_wall_rack(by: Node3D) -> bool:
 	if hit.is_empty() or absf(hit.normal.y) > 0.3:
 		Game.notify("Look at a house wall to hang the rack on it.")
 		return false
+	var size: Vector3 = Assets.mesh("item_wall_rack").get_aabb().size
+	for r in get_tree().get_nodes_in_group("wall_racks"):
+		var off: Vector3 = r.global_position - hit.position
+		if not r.is_queued_for_deletion() and absf(off.dot(hit.normal)) < 0.2 and absf(off.y) < size.y and Vector2(off.x, off.z).length() < maxf(size.x, size.z):
+			Game.notify("No room there: another rack is in the way.")
+			return false
 	add_wall_rack(hit.position + hit.normal * 0.06, atan2(hit.normal.x, hit.normal.z))
 	Sfx.play("craft", -4.0)
 	Game.notify("You nail the rack to the wall. Hold a tool and press E on it to hang it.")
@@ -2384,6 +2459,9 @@ func _end_house_blocker(kind: String, at: Vector3, yaw: float, walk: float) -> S
 		var shore: Vector3 = at + basis * Vector3(0, 0, float(c.edge) + walk)
 		if ground_height(shore.x, shore.z) < water_level() + 0.02:
 			return "The walkway has to reach dry ground."
+		var berth: Vector3 = at + basis * Vector3(float(c.hw) + EndHouse.STAIR_RUN + 1.0, 0, EndHouse.STAIR_Z)
+		if ground_height(berth.x, berth.z) > water_level() - 0.3:
+			return "It needs open water on its right for the water stairs and a raft."
 		return ""
 	if lo < water_level() + 0.1:
 		return "Too wet: it needs dry ground under it."
@@ -2452,6 +2530,34 @@ func _dev_dock() -> void:
 			if Game.dev.has("raft") and d.complete():
 				_dev_raft.call_deferred(d)
 			return
+
+
+func _dev_dock_house() -> void:
+	## --dock-house: a finished dock house on the nearest shore with a raft
+	## tied up at it, you at the head of its water stairs looking down them.
+	var from := player.global_position
+	for r in range(0, 1200, 12):
+		for i in 24:
+			var a := TAU * i / 24.0
+			var q := from + Vector3(cos(a), 0, sin(a)) * r
+			q.y = ground_height(q.x, q.z)
+			if q.y < water_level() + 0.05 or q.y > 1.5:
+				continue
+			for t in 8:
+				player.global_position = q + Vector3(0, 0.05, 0)
+				player.rotation.y = t * TAU / 8.0
+				var dk := end_house_spot("dock_house", player)
+				if dk.why != "":
+					continue
+				var h := add_end_house("dock_house", dk.at, dk.yaw, dk.walk)
+				h.build_to(h.parts().size())
+				var raft := add_raft(h.berth(), h.rotation.y)
+				raft.build_to(raft.parts().size())
+				raft.tie_up(h)
+				player.global_position = h.to_global(Vector3(h.cfg().hw - 0.4, 0.05, h.STAIR_Z))
+				player.rotation.y = h.rotation.y - PI * 0.5
+				_calm_until = INF
+				return
 
 
 func _dev_raft(d: Node3D) -> void:

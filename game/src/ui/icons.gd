@@ -289,6 +289,11 @@ static func draw_item(ci: CanvasItem, r: Rect2, id: String) -> void:
 			ci.draw_circle(o + Vector2(-s * 0.85, s * 0.45), s * 0.25, c.darkened(0.25))
 			ci.draw_circle(o + Vector2(-s * 0.85, s * 0.45), s * 0.08, c.darkened(0.5))
 			ci.draw_line(o + Vector2(-s * 0.12, -s * 0.18), o + Vector2(s * 0.12, s * 0.18), Color(0.66, 0.6, 0.36), s * 0.14)
+		"whetstone_slip":
+			# A thin flat bar of stone, its honed face pale.
+			var pts := PackedVector2Array([o + Vector2(-s, s * 0.35), o + Vector2(s * 0.8, -s * 0.55), o + Vector2(s, -s * 0.3), o + Vector2(-s * 0.8, s * 0.6)])
+			ci.draw_colored_polygon(pts, c.darkened(0.25))
+			ci.draw_line(o + Vector2(-s * 0.9, s * 0.42), o + Vector2(s * 0.88, -s * 0.47), c.lightened(0.15), s * 0.14)
 		"pencil_core", "pencil":
 			var w := s * (0.12 if def.shape == "pencil_core" else 0.24)
 			ci.draw_line(o + Vector2(-s, s * 0.6), o + Vector2(s * 0.75, -s * 0.45), c, w)

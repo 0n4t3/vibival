@@ -236,6 +236,13 @@ func _ready() -> void:
 	if only.is_empty() or "movement" in only:
 		print("== movement (trees, legs, snares, rafts)")
 		await test_creature_movement()
+	if only.is_empty() or "structures" in only:
+		print("== structures")
+		await test_structure_steps()
+		await test_no_z_fighting()
+	if only.is_empty() or "flicker" in only:
+		print("== flickering buildings")
+		await test_building_flicker()
 	if only.is_empty() or "endgame" in only:
 		print("== endgame")
 		await test_endgame_items()
@@ -510,6 +517,22 @@ func test_data() -> void:
 	for k in Harvestable.KINDS:
 		for id in Harvestable.KINDS[k].yield:
 			check(Items.ITEMS.has(id), "%s yield %s exists" % [k, id])
+	# Every recipe is drawn its own way as it is made, at every step: none
+	# falls back to the plain strips placeholder.
+	var spot: Node3D = load("res://src/world/work_spot.gd").new()
+	add_child(spot)
+	var plain := []
+	for r in Items.RECIPES:
+		spot.recipe = r
+		var n := Items.recipe_steps(r)
+		for step in [0, n / 2, n]:
+			spot.steps = step
+			spot._rebuild_work()
+			if spot.placeholder and not r.out in plain:
+				plain.append(r.out)
+	spot.recipe = {}
+	spot.queue_free()
+	check(plain.is_empty(), "every recipe has its own crafting animation (placeholder: %s)" % str(plain))
 
 
 func test_inventory() -> void:
@@ -1663,6 +1686,27 @@ func _ground_crafting(w: Node) -> void:
 	w.toggle_inventory()
 	ui.show_page("recipes")
 	check(ui._book_page.visible and not ui._inv_page.visible, "the recipe book is its own tab")
+	# Searching it, from the box at the top of its side bar.
+	check(ui._search.get_parent() == ui._cats.get_parent().get_parent() and ui._search.get_index() == 0, "the search box sits over the categories")
+	ui._search.text = "axe"
+	ui._search.text_changed.emit("axe")
+	var found: Array = ui.book_matches("axe")
+	check(not found.is_empty() and found.all(func(r): return "axe" in (Items.item_name(r.out) + " " + str(r.in.keys().map(func(i): return Items.item_name(i)))).to_lower() or "axe" in String(r.get("verb", "")).to_lower()),
+			"searching finds the recipes that name it (%d)" % found.size())
+	var listed: int = ui._book.get_children().filter(func(c): return not c.is_queued_for_deletion()).size()
+	check(listed == found.size() + 1, "and lists just those (%d for %d)" % [listed, found.size()])
+	check(ui.book_matches("plant fiber cord").size() <= ui.book_matches("fiber").size() and ui.book_matches("zzzz").is_empty(), "every word has to match")
+	ui._search.grab_focus()
+	var key := InputEventKey.new()
+	key.keycode = KEY_TAB
+	key.physical_keycode = KEY_TAB
+	key.pressed = true
+	Input.parse_input_event(key)
+	await _frames(2)
+	check(ui.visible, "typing in the search box doesn't close the book")
+	ui._set_cat(ui.book_categories()[0])
+	check(ui._search.text == "" and ui._book.get_child_count() > 0, "picking a category clears the search")
+	ui._search.release_focus()
 	var centred := func() -> bool:
 		var pg: Control = ui._page
 		var mid: float = pg.position.x + pg.size.x * pg.scale.x * 0.5
@@ -4075,6 +4119,14 @@ func test_ferment() -> void:
 	rain_pot.water = rain_pot.capacity() - 1.0
 	rain_pot.catch_rain(rain_pot.RAIN_EVERY * 100.0)
 	check(is_equal_approx(rain_pot.water, rain_pot.capacity()), "and never more than it holds (%.1f)" % rain_pot.water)
+	# A few seconds of rain in an empty pot is not a serving to dip a pot in.
+	Game.time += Game.DAY_LENGTH
+	rain_pot.empty_out()
+	for i in 30:
+		rain_pot.catch_rain(1.0)
+	check(rain_pot.is_empty() and rain_pot.contents() == "", "half a minute of rain leaves an empty pot empty (%.2f)" % rain_pot.water)
+	rain_pot.catch_rain(rain_pot.RAIN_EVERY - 30.0)
+	check(is_equal_approx(rain_pot.water, 1.0), "a minute of it fills one serving (%.2f)" % rain_pot.water)
 	rain_pot.queue_free()
 	rain_v.queue_free()
 	rain_sealed.queue_free()
@@ -4156,6 +4208,11 @@ func test_ferment() -> void:
 		check(u.state == "approach", "rancid meat washed out draws the amphibians, as soup does")
 		u.queue_free()
 	p.put_down()
+	check(p.hauling == r2, "it can't go down where the other one stands")
+	p.rotation.y += PI * 0.5
+	p._hold_haul()
+	p.put_down()
+	check(p.hauling == null, "but beside it there's room")
 	p.global_position = spot + Vector3(0, 0, 2)
 	await _frames(2)
 
@@ -5021,6 +5078,24 @@ func test_tool_rework() -> void:
 	check(not sf.is_queued_for_deletion(), "the mattock takes longer over a seed fern")
 	sf.dig(true)
 	check(sf.is_queued_for_deletion() and inv.count("fern_root") == 4, "but gets the same roots (%d)" % inv.count("fern_root"))
+	# A rotting log: an axe hacks it apart and clears it for good; a shovel can't.
+	var rl: Node = Harvestable.new().setup("rotting_log", "ttest:rlog")
+	w.add_child(rl)
+	rl.global_position = p.global_position + Vector3(0, 0, -3.0)
+	await _frames(1)
+	inv.clear()
+	_hold("copper_shovel")
+	check(not Items.works_on("copper_shovel", rl.dug_by()) and not "hack" in rl.prompt(p), "a shovel doesn't clear a rotting log")
+	_hold("copper_axe")
+	check("Search log [E]" in rl.prompt(p) and "hack it apart" in rl.prompt(p), "an axe offers to hack it apart, and it can still be searched (%s)" % rl.prompt(p))
+	var rneed := int(Harvestable.KINDS.rotting_log.dig_hits)
+	for k in rneed - 1:
+		rl.dig()
+	check(not rl.is_queued_for_deletion(), "it takes %d blows" % rneed)
+	rl.dig()
+	check(rl.is_queued_for_deletion() and Game.taken.has("ttest:rlog") and inv.count("stick") == 2 and inv.count("grub") >= 1,
+			"then it is gone for good, leaving sticks, tinder and a grub")
+	Game.taken.erase("ttest:rlog")
 	# Clay: a shovel digs four times as much.
 	var bank: Node = Harvestable.new().setup("clay_bank", "ttest:clay")
 	w.add_child(bank)
@@ -5042,6 +5117,16 @@ func test_tool_rework() -> void:
 	Game.harvested.erase("ttest:clay")
 	bank._ready_time = 0.0
 	inv.clear()
+	# A searched log or dug bank made afresh (its chunk reloaded, or a load)
+	# before it fills up again still shows, not just its collision.
+	for k in ["rotting_log", "clay_bank"]:
+		Game.harvested["ttest:seen_" + k] = Game.time + 5000.0
+		var again: Node = Harvestable.new().setup(k, "ttest:seen_" + k)
+		w.add_child(again)
+		check(not again.is_ready() and again._mesh.visible and again._mesh.mesh != null,
+				"a %s reloaded before it fills up again is still drawn" % k)
+		again.queue_free()
+		Game.harvested.erase("ttest:seen_" + k)
 	_hold("mattock")
 	bank.interact(p)
 	check(inv.count("clay") <= 4 and not "with the shovel" in bank.prompt(p), "the stone mattock is no shovel for that (%d)" % inv.count("clay"))
@@ -10557,12 +10642,33 @@ func test_metals() -> void:
 				ws.steps = 2
 				ws._rebuild_work()
 				var woody := false
-				var mesh: Mesh = ws._work.mesh
+				var mesh: Mesh = ws._stroke.mesh if ws._stroke.visible else null
 				for si in (mesh.get_surface_count() if mesh else 0):
 					var cols = mesh.surface_get_arrays(si)[Mesh.ARRAY_COLOR]
 					if cols != null:
 						for cc in cols:
 							woody = woody or Vector3(cc.r - handle.r, cc.g - handle.g, cc.b - handle.b).length() < 0.05
+				# Through every stroke, on the anvil's stone and a pocket one, the
+				# edge stays on the stone's face and the rest of it above.
+				var off: Array = []
+				for pocket in [false, true]:
+					ws.recipe["pocket"] = pocket
+					for k in range(0, 5):
+						ws.steps = k
+						ws._rebuild_work()
+						var pts: PackedVector3Array = ws._stroke.mesh.get_faces()
+						for t in [0.0, 0.35, 0.7]:
+							ws._stroke_t = t
+							ws._pose_stroke()
+							var low := INF
+							for v in pts:
+								var q: Vector3 = ws._stroke.transform * v
+								if absf(q.x) < ws._stroke_stone.x and absf(q.z) < (0.015 if pocket else 0.045):
+									low = minf(low, q.y - ws._stroke_stone.y)
+							var tip: Vector3 = ws._stroke_pose(maxi(k - 1, 0), 0.5) * ws._edge_at(0.5).at
+							if low < -0.012 or absf(tip.y - ws._stroke_stone.y) > 0.003 or absf(tip.x) > ws._stroke_stone.x + 0.001:
+								off.append([pocket, k, t, snappedf(low, 0.001)])
+				check(off.is_empty(), "the %s's edge is drawn along the face of the stone (not at %s)" % [tool, str(off)])
 				ws.recipe = {}
 				ws.steps = 0
 				ws._rebuild_work()
@@ -10750,6 +10856,242 @@ func _eg_build_all(w: Node, h: Node, p: Node) -> int:
 	return n
 
 
+func _eg_check_steps(h: Node, p: Node) -> void:
+	## Every step of every part of an end-game house says what it does, has a
+	## mark on the house, and a place to stand; logs pounded in go down.
+	var far := []
+	var quiet := []
+	var stuck := []
+	for q in h.parts():
+		var prev := INF
+		for k in q.steps:
+			if h.step_how(q.id, k) == "" or "glowing marks" in h.step_how(q.id, k):
+				quiet.append("%s/%d" % [q.id, k])
+			var m: Vector3 = h.marker(q.id, k)
+			if not m.is_finite() or m.distance_to(h.global_position) > h.walk_len + 15.0:
+				far.append("%s/%d" % [q.id, k])
+			if h._pounded(q.id) and k >= 1:
+				if m.y >= prev:
+					stuck.append("%s/%d" % [q.id, k])
+				prev = m.y
+		var st: Vector3 = h.stand_point(q, p)
+		if st.is_finite() and st.distance_to(h.global_position) > h.walk_len + 15.0:
+			far.append(q.id + " stand")
+	check(quiet.is_empty(), "the %s says what each step does (%s)" % [h.site_name(), quiet.slice(0, 6)])
+	check(far.is_empty(), "the %s marks each step on itself (%s)" % [h.site_name(), far.slice(0, 6)])
+	check(stuck.is_empty(), "the %s's logs go down as they're pounded in (%s)" % [h.site_name(), stuck])
+
+
+func test_structure_steps() -> void:
+	## Every step of every part of everything built part by part (the
+	## softwood house, the dock, the furnace, the raft and the end-game
+	## houses): what goes in exists, it says what each step does, each step
+	## puts something up you can see, with its mark on the structure, a sound
+	## that exists and a place to stand that isn't miles off.
+	var w: Node = await _new_swamp()
+	var p: Node = w.player
+	var at := _eg_ground(w, p)
+	var sites := {
+		"house": w.add_house(at, 0.0),
+		"dock": w.add_dock(at + Vector3(30, 0, 0), 0.0),
+		"furnace": w.add_furnace(at + Vector3(0, 0, 30), 0.0),
+		"raft": w.add_raft(at + Vector3(30, 0, 30), 0.0),
+		"outpost": w.add_end_house("outpost", at + Vector3(-30, 0, 0), 0.0),
+		"hardwood_house": w.add_end_house("hardwood_house", at + Vector3(0, 0, -30), 0.0),
+		"dock_house": w.add_end_house("dock_house", at + Vector3(-30, 0, -30), 0.0),
+	}
+	await _frames(2)
+	for name in sites:
+		var h: Node = sites[name]
+		var parts: Array = h.parts() if h.has_method("parts") else h.PARTS
+		var bad_in := []
+		var quiet := []
+		var unseen := []
+		var far := []
+		var mute := []
+		var same := []
+		for q in parts:
+			for id in q.get("in", {}):
+				if not Items.exists(id) and id != "any_nail":
+					bad_in.append("%s:%s" % [q.id, id])
+			for id in q.get("tools", {}):
+				if not Items.exists(id):
+					bad_in.append("%s:tool %s" % [q.id, id])
+			if q.has("tool_tag") and not Items.TAG_TOOLS.has(q.tool_tag):
+				bad_in.append("%s:tag %s" % [q.id, q.tool_tag])
+			var texts := {}
+			for k in q.steps:
+				var how: String = h.step_how(q.id, k)
+				texts[how] = true
+				if how.strip_edges() == "":
+					quiet.append("%s/%d" % [q.id, k])
+				if _built_look(h, q.id, k) == _built_look(h, q.id, k + 1):
+					unseen.append("%s/%d" % [q.id, k])
+				var m: Vector3 = h.marker(q.id, k)
+				if not m.is_finite() or m.distance_to(h.global_position) > float(h.get("walk_len") if h.get("walk_len") != null else 0.0) + 15.0:
+					far.append("%s/%d" % [q.id, k])
+				var snd: Array = h.step_sound(q.id, k)
+				if snd.is_empty() or not Sfx.has_method("_s_" + String(snd[0])):
+					mute.append("%s/%d" % [q.id, k])
+			if q.steps > 2 and texts.size() == 1:
+				same.append(q.id)
+			var st: Vector3 = h.stand_point(q, p)
+			if st.is_finite() and st.distance_to(h.global_position) > float(h.get("walk_len") if h.get("walk_len") != null else 0.0) + 15.0:
+				far.append(q.id + " stand")
+		check(bad_in.is_empty(), "the %s's parts take things that exist (%s)" % [name, bad_in])
+		check(quiet.is_empty(), "the %s says what each step does (%s)" % [name, quiet.slice(0, 8)])
+		check(same.is_empty(), "the %s's longer parts say something for each step, not one line for all (%s)" % [name, same])
+		check(unseen.is_empty(), "every step of the %s puts up something you can see (%s)" % [name, unseen.slice(0, 8)])
+		check(far.is_empty(), "the %s marks each step on itself (%s)" % [name, far.slice(0, 8)])
+		check(mute.is_empty(), "every step of the %s makes a sound that exists (%s)" % [name, mute.slice(0, 8)])
+	w.queue_free()
+	await _frames(2)
+
+
+func _built_look(h: Node, id: String, k: int) -> String:
+	## What part `id` looks like once k of its steps are done: its solid
+	## pieces, where they are and how big (to tell whether a step shows).
+	var out := []
+	for pc in h._pieces(id, k):
+		if pc.s < k:
+			var v := []
+			for key in ["t", "c", "a", "b", "size", "r", "basis"]:
+				if pc.has(key):
+					var x = pc[key]
+					v.append(str(x.snappedf(0.005)) if x is Vector3 or x is float else str(x))
+			out.append(",".join(v))
+	out.sort()
+	return "|".join(out)
+
+
+func _z_fights(m: Mesh, where = null) -> int:
+	## Faces that lie in the same plane, face the same way and overlap by
+	## more than a few square centimetres: they flicker (z-fight) as you move.
+	## Faces flat on the mesh's underside rest on the ground, unseen. `where`
+	## (an Array) is given the middle and the normal of each.
+	if m == null:
+		return 0
+	var faces := m.get_faces()
+	var floor_y := m.get_aabb().position.y
+	var buckets := {}
+	for t in range(0, faces.size(), 3):
+		var a: Vector3 = faces[t]
+		var b: Vector3 = faces[t + 1]
+		var c: Vector3 = faces[t + 2]
+		var nn := (b - a).cross(c - a)
+		if nn.length() < 1e-7:
+			continue
+		nn = nn.normalized()
+		# Faces lying flat on the mesh's underside rest on the ground: unseen.
+		if absf(nn.y) > 0.99 and absf(a.y - floor_y) < 0.004 and absf(b.y - floor_y) < 0.004 and absf(c.y - floor_y) < 0.004:
+			continue
+		var key := "%d,%d,%d,%d" % [roundi(nn.x * 200), roundi(nn.y * 200), roundi(nn.z * 200), roundi(nn.dot(a) * 1000)]
+		if not buckets.has(key):
+			buckets[key] = []
+		buckets[key].append([a, b, c, nn])
+	var count := 0
+	for key in buckets:
+		var tris: Array = buckets[key]
+		if tris.size() < 2 or tris.size() > 400 and where == null:
+			continue
+		var nn: Vector3 = tris[0][3]
+		var u := nn.cross(Vector3.UP if absf(nn.y) < 0.9 else Vector3.RIGHT).normalized()
+		var v := nn.cross(u)
+		var polys := []
+		for tr in tris:
+			polys.append(PackedVector2Array([Vector2(tr[0].dot(u), tr[0].dot(v)), Vector2(tr[1].dot(u), tr[1].dot(v)), Vector2(tr[2].dot(u), tr[2].dot(v))]))
+		for i in polys.size():
+			for j in range(i + 1, polys.size()):
+				for q in Geometry2D.intersect_polygons(polys[i], polys[j]):
+					if _z_area(q) > 3e-4:
+						count += 1
+						if where != null:
+							var mid := Vector2.ZERO
+							for pt in q:
+								mid += pt / q.size()
+							where.append([u * mid.x + v * mid.y + nn * nn.dot(tris[0][0]), nn])
+	return count
+
+
+func _z_area(p: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in p.size():
+		s += p[i].cross(p[(i + 1) % p.size()])
+	return absf(s) * 0.5
+
+
+func _building_fights(h: Node3D) -> Array:
+	## The places on a finished building where faces flicker in sight: not
+	## those buried inside another of its boards or logs.
+	var found: Array = []
+	_z_fights(h._solid.mesh, found)
+	var solid: Array = []
+	for part in h.parts():
+		for q in h._pieces(part.id, part.steps):
+			if q.t in ["box", "cyl"]:
+				solid.append([part.id, q])
+	var seen := {}
+	for f in found:
+		var at: Vector3 = f[0] - f[1] * 0.002  # faces are wound clockwise: this is just outside
+		var hidden := false
+		var by := {}
+		for sq in solid:
+			var q: Dictionary = sq[1]
+			if q.t == "box":
+				var l: Vector3 = (q.basis as Basis).inverse() * (at - q.c)
+				var half: Vector3 = q.size * 0.5
+				if absf(l.x) < half.x and absf(l.y) < half.y and absf(l.z) < half.z:
+					hidden = true
+					break
+				if absf(l.x) < half.x + 0.004 and absf(l.y) < half.y + 0.004 and absf(l.z) < half.z + 0.004:
+					by[sq[0]] = true
+			else:
+				var along: Vector3 = q.b - q.a
+				var t: float = (at - q.a).dot(along) / along.length_squared()
+				if t > 0.0 and t < 1.0 and at.distance_to(q.a + along * t) < minf(q.r, q.r1) * 0.9:
+					hidden = true
+					break
+		if not hidden:
+			seen["%s %s facing %s" % ["+".join(by.keys()), str((f[0] as Vector3).snapped(Vector3.ONE * 0.05)), str((-f[1] as Vector3).snapped(Vector3.ONE * 0.1))]] = true
+	return seen.keys()
+
+
+## Meshes whose only shared planes are out of sight.
+const Z_HIDDEN := {"tree_fern": "the trunk's top cap, under the crown"}
+
+
+func test_building_flicker() -> void:
+	## Nor does anything built part by part: the window frames of the
+	## end-game houses did, where their uprights and crosspieces met.
+	var w: Node = await _new_swamp()
+	var at := _eg_ground(w, w.player)
+	for h in [w.add_end_house("outpost", at + Vector3(-30, 0, 0), 0.0), w.add_end_house("hardwood_house", at + Vector3(0, 0, -30), 0.0),
+			w.add_end_house("dock_house", at + Vector3(-30, 0, -30), 0.0), w.add_raft(at + Vector3(30, 0, 30), 0.0)]:
+		h.build_to(h.parts().size())
+		await _frames(1)
+		var bad := _building_fights(h)
+		check(bad.is_empty(), "nothing on a finished %s flickers (%d: %s)" % [h.get("type") if h.get("type") else "raft", bad.size(), "; ".join(bad.slice(0, 2000 if Game.dev.has("flicker-all") else 12))])
+	w.queue_free()
+	await _frames(2)
+
+
+func test_no_z_fighting() -> void:
+	## Nothing flickers: no item or world mesh has two overlapping faces in
+	## one plane (the storage crate's corner battens and bands did).
+	var bad := []
+	for id in Items.ITEMS:
+		var n := _z_fights(Assets.mesh("item_" + id))
+		if n > 0:
+			bad.append("item_%s (%d)" % [id, n])
+	for m in Assets.get_method_list():
+		if String(m.name).begins_with("_m_"):
+			var key := String(m.name).trim_prefix("_m_")
+			var n := _z_fights(Assets.mesh(key))
+			if n > 0 and not key in Z_HIDDEN:
+				bad.append("%s (%d)" % [key, n])
+	check(bad.is_empty(), "no item or world mesh has faces that flicker (%s)" % [bad])
+
+
 func test_endgame_items() -> void:
 	var w: Node = await _new_swamp()
 	var p: Node = w.player
@@ -10787,6 +11129,33 @@ func test_endgame_items() -> void:
 	var edge: int = Game.inventory.edge_left(Game.inventory.find("copper_saw"))
 	check(_make(ws, o.recipe), "the chair is built")
 	check(Game.inventory.edge_left(Game.inventory.find("copper_saw")) == edge - 1, "each recipe is one use of the saw's edge")
+	# Every step of every hands-on recipe made at a bench or on the ground
+	# shows its mark, by the work and drawn over it, so the work never hides
+	# it (the workbench, a whorl, a canteen, a clamp and a mattress did).
+	var keep_r: Dictionary = ws.recipe
+	var buried: Array = []
+	for r in Items.RECIPES:
+		if r.get("act", "") != "steps" or r.has("at") or r.has("house") or r.has("wood") or r.has("butcher") or r.has("plot") or r.has("trap") or r.has("shape_anvil"):
+			continue
+		ws.recipe = r
+		var n: int = Items.recipe_steps(r)
+		var bad: Array = []
+		for k in n:
+			ws.steps = k
+			ws._rebuild_work()
+			if not ws._marker.visible:
+				bad.append("%d:none" % k)
+				continue
+			if ws._marker.material_override == null or not ws._marker.material_override.no_depth_test:
+				bad.append("%d:not on top" % k)
+			elif ws._marker.global_position.distance_to(ws.global_position) > 2.5:
+				bad.append("%d:away" % k)
+		if not bad.is_empty():
+			buried.append("%s %s" % [r.out, bad])
+	check(buried.is_empty(), "every step's mark shows, at a bench or on the ground (hidden: %s)" % ", ".join(buried))
+	ws.recipe = keep_r
+	ws.steps = 0
+	ws._rebuild_work()
 	w.close_work()
 	var chair: Node = get_tree().get_first_node_in_group("furniture")
 	check(chair != null and chair.item_id == "wooden_chair", "the chair stands by the bench")
@@ -10800,15 +11169,66 @@ func test_endgame_items() -> void:
 	check(Items.recipe_for("iron_nail").n == 15, "fifteen iron nails are drawn out at a time")
 	check(Items.recipe_for("copper_nail").n == 15 and Assets.mould_hollow("nail").size() == 15, "and casts fifteen nails")
 
-	# Furniture: set down, three blows, carried.
+	# Furniture: set down, it can be picked up again any time, no tools.
 	p.start_haul(chair)
 	check(p.hauling == chair, "a new chair can be lifted")
 	p.put_down()
-	check(not chair.can_haul(), "set down, it stays")
-	chair.axe_hit(); chair.axe_hit()
-	check(not chair.can_haul(), "two blows aren't enough")
-	chair.axe_hit()
-	check(chair.can_haul(), "three blows knock it loose")
+	check(chair.can_haul() and chair.prompt(p).contains("[E]"), "set down, it can be picked up again (%s)" % chair.prompt(p))
+	chair.interact(p)
+	check(p.hauling == chair, "and moved without an axe or mattock")
+	p.put_down()
+
+	# Nothing is set down inside anything else.
+	var Room: GDScript = load("res://src/world/footprint.gd")
+	check(p.hauling == chair and Room.blocker(chair, chair.global_position) != null, "held over the workbench, it can't be put down")
+	p.put_down(true)
+	check(p.hauling == null and Room.blocker(chair, chair.global_position) == null, "dropped there, it lands beside it")
+	var spot := _find_spot_far(w, at, 60.0, func(q): return q.y > w.water_level() + 0.4 and Vector2(q.x - at.x, q.z - at.z).length() > 20.0 \
+			and Room.in_the_way(get_tree(), Room.box(Vector3(6, 2, 6), q)) == null)
+	check(spot.is_finite(), "open ground to set things down on")
+	if spot.is_finite():
+		var home: Vector3 = p.global_position
+		for id in ["wooden_chair", "wooden_table", "wooden_bed", "storage_crate", "vessel_sealed_barrel", "handcart"]:
+			var there: Node3D = w.add_carried(id, spot)
+			for other in ["wooden_chair", "wooden_bed", "storage_crate", "vessel_sealed_barrel", "anvil_stone"]:
+				var held: Node3D = w.add_carried(other, spot + Vector3(0, 0, 14))
+				p.rotation.y = 0.0
+				p.start_haul(held)
+				# Held out right over it (a cart's bed is for loading: at its handles).
+				var over: Vector3 = spot + (Vector3(0, 0, -1.0) if id == "handcart" else Vector3(0.1, 0, 0.05))
+				held.global_position = over + Vector3(0, 0.25, 0)
+				if id != "handcart":
+					p.put_down()
+					check(p.hauling == held and held.hauled_by == p, "a %s can't be put down inside a %s" % [other, id])
+				# Forced to drop it, it lands clear of it, close by.
+				held.global_position = over + Vector3(0, 0.25, 0)
+				if id != "handcart":
+					p.put_down(true)
+					check(p.hauling == null and Room.blocker(held, held.global_position) == null and held.global_position.distance_to(spot) < 4.5,
+							"dropped in a hurry, the %s lands clear of the %s" % [other, id])
+				else:
+					check(Room.blocker(held, Vector3(over.x, w.floor_height(over), over.z)) == there, "a %s can't stand in a handcart" % other)
+					p.hauling = null
+				held.free()
+			there.free()
+		# Side by side is fine, and so is a crafted thing finding its own room.
+		var one: Node3D = w.add_carried("storage_crate", spot)
+		var wide: float = one._mesh.mesh.get_aabb().size.x
+		var two: Node3D = w.add_carried("storage_crate", spot + Vector3(wide + 0.01, 0, 0))
+		check(Room.blocker(two, two.global_position) == null, "two crates can stand side by side")
+		two.global_position = spot + Vector3(wide * 0.5, 0, 0)
+		check(Room.blocker(two, two.global_position) == one, "but not half in each other")
+		Room.make_room(w, two)
+		check(Room.blocker(two, two.global_position) == null, "one just made is left where there's room")
+		var size_before := get_tree().get_nodes_in_group("fires").size() + get_tree().get_nodes_in_group("stashes").size() + get_tree().get_nodes_in_group("composters").size()
+		p.global_position = spot + Vector3(0, 0, 1.6)
+		for kind in ["campfire", "sack", "compost", "snare"]:
+			check(not w.place(kind, spot), "no %s set down in a crate" % kind)
+		check(size_before == get_tree().get_nodes_in_group("fires").size() + get_tree().get_nodes_in_group("stashes").size() + get_tree().get_nodes_in_group("composters").size(), "and none was")
+		check(w.bench_blocker(spot, 0.0, [p.get_rid()]).contains("crate"), "nor a workbench built on one")
+		one.free()
+		two.free()
+		p.global_position = home
 
 	# Barrels.
 	var fire: Node = w._add_fire(at + Vector3(4, 0, 0), 100.0, false)
@@ -10833,6 +11253,18 @@ func test_endgame_items() -> void:
 	open.water = 10
 	open.catch_rain(open.RAIN_EVERY * 12.0)
 	check(open.water == 12 and not open.dirty, "rain fills an unsealed barrel past a clay vessel's 10 (two servings a day)")
+	# Empty, the swamp's water must not show inside: a depth-only cover across
+	# the mouth of an open vessel, under the rim; none under a lid.
+	var dry_open: Node = w.add_vessel("vessel_open_barrel", at + Vector3(9.5, 0, 0))
+	await _frames(1)
+	check(dry_open.water == 0 and not dry_open._liquid.visible, "an empty unsealed barrel shows no liquid")
+	check(dry_open._mouth.visible and dry_open._mouth.position.y > 0.8 and dry_open._mouth.position.y < 0.86
+			and dry_open._mouth.mesh.material == Assets.material("water_mask"), "and its mouth keeps the swamp's water out of sight")
+	check(v._mouth.visible and absf(v._mouth.position.y - (Assets.VESSEL_H - 0.01)) < 0.001, "so does an open clay vessel's")
+	check(not b._mouth.visible, "a sealed barrel's lid needs none")
+	var wm: ShaderMaterial = Assets.material("water_mask")
+	check(wm.render_priority < Assets.material("water").render_priority, "the cover draws before the water")
+	dry_open.queue_free()
 	for n in [fire, b, b2, v, open]:
 		n.queue_free()
 	await _frames(1)
@@ -10844,33 +11276,37 @@ func test_endgame_items() -> void:
 	check(is_equal_approx(Game.inventory.capacity() - base, 52.0), "the framed pack carries 52 kg more")
 	Game.inventory.clear()
 
-	# The pocket whetstone: a full edge anywhere you can kneel.
+	# The pocket whetstone: a full edge anywhere you can kneel, once it's laid out.
 	Game.inventory.add("pocket_whetstone", 1)
 	Game.inventory.add("iron_knife", 1)
 	var ki: int = Game.inventory.find("iron_knife")
 	Game.inventory.replace(ki, "iron_knife", 0.0, Items.edge_data("iron_knife", 1, {}))
+	var pocket_sharp := func() -> Dictionary:
+		for x in w.work.options():
+			if x.recipe.get("sharpen_tool", "") == "iron_knife":
+				return x
+		return {}
 	w.start_work()
-	var sharp := {}
-	for x in w.work.options():
-		if x.recipe.get("sharpen_tool", "") == "iron_knife":
-			sharp = x
-	check(not sharp.is_empty() and sharp.missing.is_empty() and sharp.recipe.steps == 10, "kneeling anywhere, ten strokes")
+	check(pocket_sharp.call().is_empty(), "in the bag it offers nothing: it has to be laid out")
+	check(w.work.lay(Game.inventory.find("pocket_whetstone")) == 1, "it can be laid out")
+	var sharp: Dictionary = pocket_sharp.call()
+	check(not sharp.is_empty() and sharp.missing.is_empty() and sharp.recipe.steps == 10, "laid out, ten strokes")
 	check(w.work.begin(sharp.recipe), "the whetstone comes out")
 	for k in 10:
 		w.work.step()
 	w.close_work()
 	check(Game.inventory.edge_left(Game.inventory.find("iron_knife")) == int(Items.def("iron_knife").edge), "a full edge")
-	check(Game.inventory.uses_left(Game.inventory.find("pocket_whetstone")) == 29, "and one sharpening off the slip")
+	check(Game.inventory.uses_left(Game.inventory.find("pocket_whetstone")) == 29, "and one sharpening off the slip, back in the bag")
 	Game.inventory.clear()
 	Game.inventory.add("pocket_whetstone", 1, 0.0, false, Items.uses_data("pocket_whetstone", 1))
 	Game.inventory.add("iron_knife", 1, 0.0, false, Items.edge_data("iron_knife", 1, {}))
 	w.start_work()
-	for x in w.work.options():
-		if x.recipe.get("sharpen_tool", "") == "iron_knife":
-			w.work.begin(x.recipe)
-			for k in 10:
-				w.work.step()
-			break
+	w.work.lay(Game.inventory.find("pocket_whetstone"))
+	sharp = pocket_sharp.call()
+	if not sharp.is_empty():
+		w.work.begin(sharp.recipe)
+		for k in 10:
+			w.work.step()
 	w.close_work()
 	check(Game.inventory.count("pocket_whetstone") == 0 and Game.inventory.count("pocket_whetstone_case") == 1, "the last sharpening leaves the empty case")
 	check(Items.RECIPES.any(func(r): return r.out == "pocket_whetstone" and r.in.has("pocket_whetstone_case")), "a new slip refits it")
@@ -10934,9 +11370,21 @@ func test_endgame_lamp_rack() -> void:
 	check(is_equal_approx(float(Game.inventory.slots[i].data.fuel), 5.0 * 720.0), "one wax lasts half a day (two a day)")
 	check(Items.def("copper_lantern_lit").get("hooded", false), "its hood keeps the rain off")
 	Game.inventory.select(Game.inventory.find("wax"))
+	Game.time += 720.0
 	p._update_lamp()
-	check(Game.inventory.count("copper_lantern_lit") == 0 and Game.inventory.count("copper_lantern") == 1, "put away, it goes out")
-	check(is_equal_approx(float(Game.inventory.slots[Game.inventory.find("copper_lantern")].data.fuel), 5.0 * 720.0), "keeping its fuel")
+	i = Game.inventory.find("copper_lantern_lit")
+	check(i >= 0, "put away, it stays lit")
+	check(i >= 0 and is_equal_approx(float(Game.inventory.slots[i].data.fuel), 4.0 * 720.0), "and burns on in the bag")
+	var striker_uses: int = Game.inventory.uses_left(Game.inventory.find("fire_striker"))
+	var lamp_fire: Node = w._add_fire(at + Vector3(2, 0, 0), 30.0, false)  # no frame waited: the clock would burn the lantern on
+	Game.inventory.select(i)
+	check("lantern" in lamp_fire.prompt(p), "a lit lantern offers to light a fire (%s)" % lamp_fire.prompt(p))
+	lamp_fire.interact(p)
+	check(lamp_fire.lit and Game.inventory.uses_left(Game.inventory.find("fire_striker")) == striker_uses, "and lights it, sparing the striker")
+	lamp_fire.queue_free()
+	p._use_lamp()
+	check(Game.inventory.count("copper_lantern_lit") == 0 and Game.inventory.count("copper_lantern") == 1, "put out by hand, it goes out")
+	check(is_equal_approx(float(Game.inventory.slots[Game.inventory.find("copper_lantern")].data.fuel), 4.0 * 720.0), "keeping its fuel")
 
 	var hl: Node = w.add_hung_lamp(at + Vector3(0, 2, 0))
 	await _frames(1)
@@ -11018,6 +11466,9 @@ func test_endgame_bed() -> void:
 	check(Game.inventory.count("iron_lantern_lit") == 1, "an iron lantern lights as itself")
 	Game.inventory.select(Game.inventory.find("fire_striker"))
 	p._update_lamp()
+	check(Game.inventory.count("iron_lantern_lit") == 1, "put away, it stays lit")
+	Game.inventory.select(Game.inventory.find("iron_lantern_lit"))
+	p._use_lamp()
 	check(Game.inventory.count("iron_lantern") == 1 and Game.inventory.count("copper_lantern") == 0, "and goes out as itself")
 	var hl: Node = w.add_hung_lamp(at + Vector3(0, 2, 0))
 	hl.item_id = "iron_lantern"
@@ -11138,6 +11589,19 @@ func test_endgame_cart() -> void:
 	await _frames(1)
 	check(not c.has_room_for(big), "a Sigillaria log won't fit beside it")
 	big.queue_free()
+	# A pile of five Sigillaria logs is over four metres across: a log put
+	# down beside its edge still joins it.
+	var dry_row := func(q: Vector3) -> bool: return q.y > w.water_level() + 0.3 and w.work_blocker(q) == "" and w.ground_height(q.x, q.z + 3.5) > w.water_level() + 0.2
+	var sig_at := _find_spot(w, at + Vector3(-6, 0, -6), dry_row)
+	var sig: Node = w.add_stack("log", 5, sig_at, 0.0, "sigillaria")
+	await _frames(1)
+	var edge: Vector3 = sig.to_global(Vector3(0, 0, Assets.log_radius("sigillaria") * 5.0 + 0.8))
+	check(w.stack_near("log", edge, "sigillaria") == sig, "a sixth Sigillaria log beside a full row joins the pile (%.1f m from its middle)" % edge.distance_to(sig.global_position))
+	var lone: Node = w.add_log("log", edge, 0.0, "sigillaria")
+	await _frames(1)
+	w.settle_log(lone)
+	check(sig.count == 6 and lone.is_queued_for_deletion(), "and the pile holds it (%d)" % sig.count)
+	sig.queue_free()
 	var crate: Node = w.add_carried("storage_crate", at + Vector3(3, 0, 3))
 	await _frames(1)
 	crate.inv.add("stone", 3)
@@ -11149,6 +11613,39 @@ func test_endgame_cart() -> void:
 	await _frames(1)
 	check(not c.has_room_for(ch), "four spaces, and no more")
 	ch.queue_free()
+
+	# A crate that rode on a raft, carted off and unloaded, stays where it is
+	# unloaded: the raft has let go of it, in the middle or at a corner.
+	var rf: Node3D = w.add_raft(at + Vector3(-12, 0, 0), 0.0)
+	rf.build_to(rf.parts().size())
+	rf.tied = false
+	for corner in [false, true]:
+		var rc: Node3D = w.add_carried("storage_crate", rf.global_position + Vector3(0, 0, 6))
+		rc.inv.add("stone", 3)
+		if corner:
+			rf.lash_sack(rc, 0)
+		else:
+			rf.stow(rc)
+		var cc: Node3D = w.add_handcart(at + Vector3(-12, 0, 12), 0.0)
+		await _frames(3)
+		check(rc.global_position.distance_to(rf.global_position) < 2.0, "a crate rides on the raft")
+		cc.stow(rc)
+		await _frames(3)
+		check(rf.cargo != rc and not rc in rf.sacks and rc in cc.cargo, "slid onto a cart, it is off the raft")
+		rc.use_interact(p)
+		var left: Vector3 = rc.global_position
+		await _frames(10)
+		check(not rc in cc.cargo and rc.global_position.distance_to(left) < 0.05 and left.distance_to(cc.global_position) < 5.0,
+				"and unloaded from the cart it stays there (%.1f m off)" % rc.global_position.distance_to(left))
+		rc.free()
+		cc.free()
+	var held: Node3D = w.add_carried("storage_crate", rf.global_position + Vector3(0, 0, 6))
+	rf.lash_sack(held, 1)
+	held.set_hauled(p)
+	await _frames(2)
+	check(not held in rf.sacks, "lifted off a corner in your arms, the raft lets go of it too")
+	held.free()
+	rf.free()
 
 	# Pulling.
 	var from: Vector3 = c.global_position
@@ -11179,7 +11676,42 @@ func test_endgame_cart() -> void:
 	nc._adopt()
 	check(lg in nc.cargo and crate in nc.cargo, "after a load, what lay on the bed rides again")
 	nc.queue_free()
+	await _frames(1)
+	# A real reload: nothing falls off.
+	var c2: Node = w.add_handcart(at + Vector3(-4, 0, 4), 0.7)
+	await _frames(2)
+	var chair2: Node = w.add_furniture("wooden_chair", at + Vector3(-6, 0, 6))
+	await _frames(1)
+	c2.stow(chair2)
+	var state: Dictionary = w._world_state()
+	var w2: Node = load("res://scenes/swamp.tscn").instantiate()
+	Game.restore = state
 	w.queue_free()
+	await _frames(2)
+	add_child(w2)
+	await _frames(8)
+	var carts: Array = get_tree().get_nodes_in_group("handcarts").filter(func(n): return not n.is_queued_for_deletion())
+	var loads: Array = []
+	var kinds: Array = []
+	for k in carts:
+		loads.append(k.cargo.size())
+		for n in k.cargo:
+			kinds.append(n.get("item_id") if n.get("item_id") != null else n.get("sack_id"))
+	loads.sort()
+	check(carts.size() == 2 and loads == [1, 2], "after reloading the world, all that rode on the carts still does (%s %s)" % [loads, kinds])
+	var on_bed := true
+	for k in carts:
+		for n in k.cargo:
+			if k.to_local(n.global_position).y < k.BED_Y - 0.05:
+				on_bed = false
+	check(on_bed, "up on their beds, not on the ground")
+	await _frames(30)
+	var still: Array = []
+	for k in carts:
+		still.append(k.cargo.size())
+	still.sort()
+	check(still == [1, 2], "and stays on (%s)" % [still])
+	w2.queue_free()
 	await _frames(2)
 
 
@@ -11219,11 +11751,18 @@ func test_endgame_houses() -> void:
 	var h: Node = Game.houses[0]
 	var missing: Array = h.missing_for(h.recipe_for(h.next_part()), "", p)
 	check(missing.any(func(m): return "River Stone" in m), "footings need stones")
+	check(h.tools_for(h.part("footings")).is_empty() and h.tools_for(h.part("floor")) == ["saw", "hammer"],
+			"stones need no saw or hammer, a nailed floor needs both")
+	_eg_check_steps(h, p)
 	var built: int = await _eg_build_all(w, h, p)
 	check(h.complete() and built == 5, "the outpost goes up in five parts (%d)" % built)
 	var inside: Vector3 = h.to_global(Vector3(-0.3, 0.05, 0.2))
 	check(Game.sheltered(inside) and h.room_spot(inside), "it is full shelter with room for a bedroll")
 	check(h.fire != null, "with a small hearth")
+	var by_door: Vector3 = h.to_global(Vector3(0, -0.4, h.cfg().edge + h.stairs().x + 2.0))
+	var round_back: Vector3 = h.to_global(Vector3(2.5, -0.4, -3.0))
+	var far_off: Vector3 = h.to_global(Vector3(0, -0.4, h.cfg().edge + h.stairs().x + 12.0))
+	check(Game.safe(by_door) and Game.safe(round_back) and not Game.safe(far_off), "the ground round it is safe, a few metres out, not far off")
 	var fs: float = w.floor_height(inside)
 	check(absf(fs - h.global_position.y) < 0.01, "you stand on its floor")
 	var saved: Dictionary = h.to_dict()
@@ -11257,6 +11796,7 @@ func test_endgame_houses() -> void:
 		check(not hh.takes_log(calam), "its stilts aren't Calamites")
 		calam.queue_free()
 		check(hh.parts().size() == 18, "18 parts")
+		_eg_check_steps(hh, p)
 		Game.inventory.add("board_calamites", 30)
 		Game.inventory.add("iron_nail", 12)
 		hh.build_to(6)
@@ -11267,7 +11807,15 @@ func test_endgame_houses() -> void:
 		built = await _eg_build_all(w, hh, p)
 		check(hh.complete(), "the hardwood house is finished (%d more parts)" % built)
 		check(Game.sheltered(hh.to_global(Vector3(2.5, 0.05, 1.0))), "with plenty of room inside")
+		var foot_st: Vector2 = hh.stairs()
+		check(Game.safe(hh.to_global(Vector3(0.5, -foot_st.y + 0.1, hh.cfg().edge + foot_st.x + 1.5))) and Game.safe(hh.to_global(Vector3(0, -1.0, 0))),
+				"the foot of its stairs and under it are safe")
+		check(not Game.safe(hh.to_global(Vector3(0, -1.0, hh.cfg().edge + foot_st.x + 14.0))), "but not out past its safe ring")
 		check(hh.covers(hh.to_global(Vector3(3.5, 3.0, 4.0))), "the veranda is under the roof's footprint")
+		var st: Vector2 = hh.stairs()
+		var foot: Vector3 = hh.to_global(Vector3(0, -st.y, hh.cfg().edge + st.x))
+		check(absf(w.ground_height(foot.x, foot.z) - foot.y) < 0.35 and st.y <= st.x + 0.01,
+				"its stairs come down to the ground, no steeper than 45 degrees (%s, %.2f off)" % [st, w.ground_height(foot.x, foot.z) - foot.y])
 		var m: Transform3D = hh.rain_map(House.EAVE, House.RIDGE, House.ROOF_Z.y)
 		var ridge_l: Vector3 = m * hh.to_global(Vector3(0, hh.cfg().ridge, 0))
 		check(absf(ridge_l.y - House.RIDGE) < 0.01, "the rain knows the shape of its roof")
@@ -11303,6 +11851,7 @@ func test_endgame_houses() -> void:
 		var dh: Node = w.add_end_house("dock_house", dk.at, dk.yaw, dk.walk)
 		await _frames(2)
 		check(dh.parts()[0].id == "walk_0_a" and dk.walk >= 8.0 and dk.walk <= 40.0, "the walkway comes first, 8-40 m")
+		_eg_check_steps(dh, p)
 		var near: Vector3 = dh.to_global(Vector3(0, dh._walk_top(dh._walk_z().y - 1.0) + 0.05, dh._walk_z().y - 1.0))
 		check(not Game.dock_safe(near), "not safe before it's built")
 		dh.build_to(2)
@@ -11310,13 +11859,43 @@ func test_endgame_houses() -> void:
 		check(dh.parts().filter(func(q): return q.id.begins_with("pile_")).size() == 18, "six tall piles of three logs each")
 		built = await _eg_build_all(w, dh, p)
 		check(dh.complete(), "the dock house is finished (%d more parts)" % built)
+		var post: Dictionary = dh._pieces("mooring", 3)[0]
+		var berth_at: Vector3 = dh.to_local(dh.berth())
+		check(absf(post.a.z - berth_at.z) > 1.0 + post.r and absf(post.a.z - berth_at.z) < 1.5 and absf(post.a.x - berth_at.x) < 0.96,
+				"the mooring post stands just off the side of a raft tied up there")
+		check(absf(post.a.z - dh.STAIR_Z) > dh.STAIR_W + 0.1 and post.a.y < dh._ground_local(post.a) and post.b.y > dh._stair_y(dh.cfg().hw + dh.STAIR_RUN) + 0.5,
+				"clear of the stairs, from the bottom up past the raft's deck")
+		var tr: Node = w.add_raft(dh.berth(), dh.rotation.y)
+		tr.build_to(tr.parts().size())
+		tr.tie_up(dh)
+		check(tr.to_global(tr._pieces("line", 2)[1].b).distance_to(dh.mooring_point()) < 0.05, "its line runs to the post")
+		tr.tied = false
+		check(tr._pieces("line", 2).all(func(q): return q.t != "cyl" or absf(q.b.x) < tr.HALF.x + 0.1), "and lies coiled on the deck once cast off")
+		tr.free()
 		check(Game.sheltered(dh.to_global(Vector3(0, 0.05, 0))), "shelter out on the water")
 		check(Game.dock_safe(dh.to_global(Vector3(0, -2.0, 0))), "the water round it is safe")
 		var kept: Vector3 = dh.to_global(Vector3(1.0, -2.0, 0.5))
 		check(Game.dock_keeps_out(kept) == dh, "water predators are kept out from under it")
 		check(not dh.keeps_out(dh.way_out(kept)), "and one caught there has a way out")
 		check(w.wall_near(dh.to_global(Vector3(dh.cfg().hw, 1.5, 0))) and not w.wall_near(dh.to_global(Vector3(dh.cfg().hw + 6.0, 1.5, -8.0))), "a wall rack needs a wall right there")
-		check(dh.berth().distance_to(dh.to_global(Vector3(4.2, 0, 3.3))) < 3.5, "with a berth for a raft")
+		var c: Dictionary = dh.cfg()
+		var mid_stair: Vector3 = dh.to_global(Vector3(c.hw + dh.STAIR_RUN * 0.5, 0, dh.STAIR_Z))
+		mid_stair.y = dh.global_position.y + dh._stair_y(c.hw + dh.STAIR_RUN * 0.5)
+		check(absf(w.floor_height(mid_stair + Vector3(0, 0.1, 0)) - mid_stair.y) < 0.05, "you can stand on its water stairs")
+		var bottom: Vector3 = dh.to_global(Vector3(c.hw + dh.STAIR_RUN, dh._stair_y(c.hw + dh.STAIR_RUN), dh.STAIR_Z))
+		check(absf(bottom.y - (w.water_level() + 0.34)) < 0.02 and dh.berth().distance_to(bottom) < 1.3,
+				"they come down level with a raft's deck at the berth")
+		var raft: Node = w.add_raft(dh.berth(), dh.rotation.y)
+		raft.build_to(99)
+		await _frames(2)
+		check(raft._body.get_child_count() > 0, "a launched raft's deck can be walked on")
+		p.riding = raft
+		raft.rider = p
+		raft.leave(p)
+		check(absf(w.floor_height(p.global_position) - p.global_position.y) < 0.1 and dh.floor_top(p.global_position) > -INF,
+				"stepping off a raft there puts you on the stairs")
+		raft.queue_free()
+		await _frames(2)
 		var ds: Dictionary = dh.to_dict()
 		check(ds.type == "dock_house" and is_equal_approx(float(ds.walk), float(dk.walk)), "it saves its walkway")
 	w.queue_free()

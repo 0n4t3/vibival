@@ -7,6 +7,7 @@ signal hurt_flash(amount: float)
 signal died
 signal escape_rolled(chance: float, roll: float, freed: bool)
 
+const Footprint := preload("res://src/world/footprint.gd")
 const HungLamp := preload("res://src/world/hung_lamp.gd")
 const EndHouse := preload("res://src/world/end_house.gd")
 const Survival := preload("res://src/core/survival.gd")
@@ -970,7 +971,7 @@ func _spill() -> String:
 		var h := hauling
 		if h.has_method("spill") and h.spill():
 			what.append(Items.item_name(h.item_id).to_lower())
-		put_down()
+		put_down(true)
 	if what.is_empty():
 		return ""
 	Sfx.play("splash", -6.0, 0.2)
@@ -1519,8 +1520,9 @@ func start_haul(c: Node3D) -> void:
 				"butcher" if "species" in c else "work"])
 
 
-func put_down() -> void:
-	## Lays what you are carrying on the ground in front of you.
+func put_down(forced := false) -> void:
+	## Lays what you are carrying on the ground in front of you, where there is
+	## room for it. Forced to drop it, it lands as near as there is room.
 	var c := hauling
 	if c and climbing:
 		Game.notify("Climb off the ladder before you set the %s down." % c.haul_name())
@@ -1540,6 +1542,16 @@ func put_down() -> void:
 		c.set_meta("cart_load", true)
 	elif c and is_instance_valid(c) and not c.is_in_group("rafts"):
 		_keep_on_floor(c)  # first, so a workbench's room is checked where it will stand
+	if c and is_instance_valid(c) and raft == null and cart == null and world and world.has_method("floor_height"):
+		var at := c.global_position
+		at.y = world.floor_height(at)
+		var blocked: Node3D = Footprint.blocker(c, at)
+		if blocked and not forced:
+			Footprint.say(blocked)
+			return
+		if blocked and c.haul_mode() == "carry":
+			var to: Vector3 = Footprint.clear_spot(world, c, at)
+			c.global_position = Vector3(to.x, maxf(c.global_position.y, to.y), to.z)
 	if c and is_instance_valid(c) and c.has_method("can_put_down") and not c.can_put_down():
 		return  # a workbench needs room to stand
 	hauling = null
@@ -1633,7 +1645,7 @@ func lamp_flame(at: Vector3) -> bool:
 	## Whether there's a flame to light a lamp from here, wearing a striker if
 	## that's what does it.
 	var inv = Game.inventory
-	if Game.nearest_fire(at, 3.0) or inv.count("torch_lit") > 0 or inv.count("ember") > 0:
+	if Game.nearest_fire(at, 3.0) or inv.has_flame() or inv.count("ember") > 0:
 		return true
 	if inv.has_tag("fire"):
 		inv.spark()
@@ -1654,6 +1666,9 @@ func _use_lamp() -> void:
 	var fuel: float = float(data.get("fuel", 0.0))
 	var base: String = Items.lantern_base(s.id)
 	if Items.lantern_is_lit(s.id):
+		var left: float = float(data.get("fuel", 0.0)) - maxf(Game.time - float(data.get("burn_at", Game.time)), 0.0) / Game.diff("light", 1.0)
+		data["fuel"] = maxf(left, 0.0)
+		data.erase("burn_at")
 		inv.replace(i, base, 0.0, data)
 		Game.notify("You put out the lantern.")
 		return
@@ -1668,6 +1683,7 @@ func _use_lamp() -> void:
 	if fuel <= 0.0:
 		Game.notify("The lantern is dry. It burns waxy residue.")
 	elif lamp_flame(global_position):
+		data["burn_at"] = Game.time
 		inv.replace(i, base + "_lit", 0.0, data)
 		Sfx.play("fire_start", -10.0)
 	elif n == 0:
@@ -1675,10 +1691,13 @@ func _use_lamp() -> void:
 
 
 func _update_lamp() -> void:
-	## A lit lamp burns while it's in your hand; put away, it goes out.
+	## A lit lamp burns down wherever it is in your bag, in hand or not, until
+	## you put it out or it runs dry. (It lights the way only in your hand.)
+	## Each keeps the time it last burned to (`burn_at` in its data), so one
+	## left lit in a stash or on the ground has burned that long when it is
+	## back in your bag.
 	var inv = Game.inventory
 	var now: float = Game.time
-	var dt: float = maxf(now - _lamp_at, 0.0)
 	_lamp_at = now
 	for i in inv.SIZE:
 		var s = inv.slots[i]
@@ -1686,13 +1705,13 @@ func _update_lamp() -> void:
 			continue
 		var base: String = Items.lantern_base(s.id)
 		var data: Dictionary = s.get("data", {}).duplicate()
-		if i != inv.selected:
-			inv.replace(i, base, 0.0, data)
-			continue
+		var dt: float = maxf(now - float(data.get("burn_at", now)), 0.0)
+		data["burn_at"] = now
 		var fuel: float = maxf(float(data.get("fuel", 0.0)) - dt / Game.diff("light", 1.0), 0.0)  # Casual: 3x as long
 		data["fuel"] = fuel
 		s["data"] = data
 		if fuel <= 0.0:
+			data.erase("burn_at")
 			inv.replace(i, base, 0.0, data)
 			Game.notify("Your lantern has burnt dry.")
 
@@ -1805,7 +1824,7 @@ func hurt(amount: float, from: Vector3, dirt := 0.3, source := "", deep := 1.0, 
 				return got
 	if from != Vector3.ZERO and hauling and is_instance_valid(hauling) and hauling.haul_mode() == "pull":
 		var what: String = hauling.haul_name()
-		put_down()
+		put_down(true)
 		Game.notify("You let go of the %s." % what)
 	stop_pressure()
 	if from != Vector3.ZERO and amount >= 3.0:
@@ -1911,7 +1930,7 @@ func _hold_pressure(delta: float, input: Vector2) -> void:
 
 func _on_died() -> void:
 	stop_pressure()
-	put_down()
+	put_down(true)
 	if world and world.has_method("close_menus"):
 		world.close_menus()  # they are drawn over the death screen's buttons
 	capture_mouse(false)
@@ -1929,7 +1948,7 @@ func start_grab(creature: Node3D) -> void:
 	if grabbed_by or vitals.dead:
 		return
 	stop_pressure()
-	put_down()
+	put_down(true)
 	grabbed_by = creature
 	blocking = false
 	_charge = -1.0

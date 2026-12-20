@@ -206,6 +206,23 @@ func _outline_shapes() -> Array:
 	return [_cyl_shape(RING_R + 0.2, Vector3(0, 0, 0), Vector3(0, TOP + 0.1, 0))]
 
 
+func step_how(id: String, k: int) -> String:
+	match id:
+		"ring":
+			return "Set two river stones round the hole (%d of 4)." % (k + 1)
+		"shaft":
+			if k == 0:
+				return "Knead ash into the clay and lay the first coil on the stones (1 of 8)."
+			if k == 7:
+				return "Coil the last course and smooth the lip of the chimney (8 of 8)."
+			return "Coil on the next course of clay, a little narrower (%d of 8)." % (k + 1)
+		"tuyere":
+			return "Cut a hole low in the shaft and push the tuyere through." if k == 0 else "Seal round the tuyere with clay."
+		"firing":
+			return ["Drop firewood down the shaft.", "Light it and let it catch.", "Feed it as it dries and hardens the clay."][mini(k, 2)]
+	return super(id, k)
+
+
 func step_sound(id: String, _k: int) -> Array:
 	return ["step", -6.0] if id in ["shaft", "tuyere"] else ["hit", -8.0]
 

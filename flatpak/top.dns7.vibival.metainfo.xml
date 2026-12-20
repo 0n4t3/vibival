@@ -33,6 +33,36 @@
     <category>AdventureGame</category>
   </categories>
   <releases>
+    <release version="0.2.4.10" date="2026-12-19">
+      <description>
+        <p>Sharpening on the pocket whetstone now draws the tool's edge along the stone. Crates, beds, chairs and other things you put down can no longer be placed inside each other. A crate moved from a raft to a handcart stays where you unload it instead of going back to the raft. The dock house's mooring post stands in the water beside the raft, and the windows, corners, rails and roof ridges of the end-game houses no longer flicker.</p>
+      </description>
+    </release>
+    <release version="0.2.4.9" date="2026-12-18">
+      <description>
+        <p>The dock house has clear windows, a new door and water stairs you can walk down onto a tied-up raft, and every end-game house has a proper stone fireplace and a safe ring animals keep out of. The hardwood house sits lower with stairs that always reach the ground. Tables and chairs can be picked up any time, crates explain how to carry them using your own key bindings, and what rides a handcart stays on it after a reload, with logs stacked neatly along the bed. The recipe book has a search box. The pocket whetstone is laid out to sharpen, the whetstone slip has its own model, and sharpening shows the whole tool on the stone. Every crafting step now shows its click marker, and the raft, furnace, crate, bed and roof models no longer flicker.</p>
+      </description>
+    </release>
+    <release version="0.2.4.8" date="2026-12-18">
+      <description>
+        <p>The outpost, hardwood house and dock house are now built step by step like the softwood house: each step says what it does, you are put where you work from, stilts sink as you pound them in, and the dock house's tall piles are scarfed and nailed. A saw is needed only for board parts and a hammer only for nailed ones.</p>
+      </description>
+    </release>
+    <release version="0.2.4.7" date="2026-12-04">
+      <description>
+        <p>Every recipe now has its own crafting animation. The outpost, dock house and house blueprints are drawn out line by line, and furniture, carts, packs, the mattress, pocket whetstone, fire striker and suture kits are put together piece by piece. Lanterns, the copper soup pot, nails, strikers and needles are forged into shape, and the flask's animation is back.</p>
+      </description>
+    </release>
+    <release version="0.2.4.6" date="2026-12-04">
+      <description>
+        <p>Searched rotting logs and dug clay banks no longer turn invisible when you come back to them before they fill up again.</p>
+      </description>
+    </release>
+    <release version="0.2.4.5" date="2026-12-04">
+      <description>
+        <p>Barrels get their own build at the bench, lit lanterns stay lit in your bag and can light fires and clamps, an axe hacks rotting logs apart, rain fills a soup pot a serving at a time, and log piles grow past a single row.</p>
+      </description>
+    </release>
     <release version="0.2.4.4" date="2026-12-01">
       <description>
         <p>Basking Uranocentrodons creep up on rafts, dive and may bite a corner, and big water predators flee when hit from a raft. Bow drills light charcoal clamps, nails come fifteen at a time, crushed copper ore washes one for one, and worked hardwood goes into your bag.</p>

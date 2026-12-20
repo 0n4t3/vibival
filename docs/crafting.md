@@ -13,6 +13,7 @@ Look at something and press E.
 | Seed fern (gather seeds) | 2–4 seeds, sometimes a frond | 5 days |
 | Seed fern (dig it up: two swings of a shovel or an axe, three of the stone mattock) | 4 Seed Fern Roots, plus its seeds if they hadn't been picked | Never: the plant is gone for good |
 | Rotting log (search it) | 1–3 grubs, 1–2 bark tinder, up to 2 sticks | about 2 days |
+| Rotting log (hack it apart: four swings of an axe, or more with the stone mattock; a shovel won't do) | 2 sticks and 1 bark tinder, plus a grub if it hadn't been searched. Clears it out of your way | Never: the log is gone for good |
 | Clay bank (dig) | 2–4 wet clay, on low muddy banks (four times as much with a sharp metal shovel in hand; it wears the edge) | about 2 days |
 | On the ground | Sticks everywhere; river stones and chert nodules, mostly on rocky ground | Picked-up items do not come back |
 | Along the shore | River stones, chert nodules, and sticks washed up at the water's edge, and salt crusts on the bank just above it (for salting food in a sealed fermentation vessel) | Each lies there 1–3 days; new ones keep washing up |
@@ -39,7 +40,7 @@ an item away: it lies on the ground for now, but is gone once you reload.
 Raw materials you drop on dry ground go on a **pile** of their kind: stones,
 chert, sticks, fiber, fronds, tinder, clay, wax, ash, chitin, cordage, bark,
 branches, firewood, boards, and logs. Drop another of the same thing within
-about 1.5 m and it joins the pile. A pile holds one kind of thing, as many as
+about 1.5 m of the pile's edge and it joins the pile. A pile holds one kind of thing, as many as
 you like, though it only shows about a dozen. Look at a pile and press E to
 take one off the top; hold E to keep taking. A log pile hands you a log to
 carry. Food, containers, and tools are dropped loose as before, and nothing is
@@ -539,7 +540,11 @@ Barrels are wood, so keep them away from the fire. Rinse one out at the water.
 - **Copper and iron lanterns:** the two differ only in looks. A copper one takes
   2 copper bars and 1 string at the anvil, an iron one 2 refined iron bars and 1
   string. Either burns 2 waxy residue a day. It holds 6 in your bag or 24 when
-  hung, and you can refill it for as long as you like.
+  hung, and you can refill it for as long as you like. Once lit it stays lit
+  in your bag, burning its wax, until you put it out (use it again) or it runs
+  dry, though it only lights your way in your hand. Left lit in a stash or on
+  the ground, it burns on there too. Hold a lit lantern to
+  light a campfire, a charcoal clamp or another lantern.
 - **Framed pack:** carries 52 kg more, or can be set down as a stash.
 - **Pocket whetstone:** puts a full edge on a tool anywhere you can kneel.
 - **Fire striker:** lights campfires, torches, lamps and charcoal clamps directly.
@@ -568,8 +573,11 @@ cart's 4 spaces, and a Sigillaria log takes all 4.
 
 ### End-game houses
 
-Draw each house's blueprint on paper. Every part needs a saw and a hammer in
-your bag.
+Draw each house's blueprint on paper. Parts cut from boards need a saw in
+your bag and nailed parts a hammer; stone footings, fireplaces and stilts
+need neither. Each step tells you what it does, and you're put where you
+work from, as at the softwood house: stilts are stood up and pounded in, and
+the dock house's tall piles are scarfed together and nailed.
 
 | House | Where | Boards | Nails | Logs | Stone | Clay |
 |---|---|---|---|---|---|---|
@@ -602,7 +610,8 @@ whatever is in it while you do.
   held up to it (E) scoops out a Pot of Boiled Water (or swamp water, if it
   hasn't boiled). With empty hands, E drinks a serving straight from it.
 - **Rain**: a fired pot standing out in the rain (not under a house's roof)
-  catches a serving of clean rain water a minute, never past its 16 servings.
+  catches a serving of clean rain water a minute, two servings a day at most,
+  never past its 16 servings.
   Rain thins a soup out; swamp water already in it stays swamp water.
 - **Making soup**: once the water has boiled, hold any food and press E to
   add it. Every food counts as its cooked form: raw meat gives the soup what

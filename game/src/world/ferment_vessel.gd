@@ -60,6 +60,7 @@ var world: Node = null
 var _shape: CollisionShape3D
 var _mesh: MeshInstance3D
 var _liquid: MeshInstance3D
+var _mouth: MeshInstance3D            # keeps the swamp's water out of view inside (Assets "water_mask")
 var _liquid_mat: StandardMaterial3D
 var _steam: CPUParticles3D
 var _was_boiling := false
@@ -102,6 +103,19 @@ func _ready() -> void:
 	_liquid.mesh = disc
 	_liquid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_liquid)
+	# Across the open mouth: standing in the shallows, the swamp's water plane
+	# would otherwise show inside, as if the empty vessel were full.
+	_mouth = MeshInstance3D.new()
+	var lid := CylinderMesh.new()
+	lid.top_radius = 1.0
+	lid.bottom_radius = 1.0
+	lid.height = 0.002
+	lid.radial_segments = 16
+	lid.rings = 1
+	lid.material = Assets.material("water_mask")
+	_mouth.mesh = lid
+	_mouth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mouth)
 	_steam = CPUParticles3D.new()
 	_steam.amount = 10
 	_steam.lifetime = 2.0
@@ -474,6 +488,12 @@ func _rebuild() -> void:
 	if _mesh == null:
 		return
 	_mesh.mesh = Assets.mesh("item_" + item_id)
+	# Just under the rim, wider than the mouth but inside the wall (a
+	# barrel's or a crock's); a lidded vessel needs none.
+	_mouth.visible = not sealed()
+	_mouth.position.y = 0.85 if wooden() else Assets.VESSEL_H - 0.01
+	var r := 0.25 if wooden() else 0.23
+	_mouth.scale = Vector3(r, 1.0, r)
 	_refresh()
 
 

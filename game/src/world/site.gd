@@ -430,7 +430,7 @@ func _draw(b, p: Dictionary) -> void:
 		"blob":
 			var rng := RandomNumberGenerator.new()
 			rng.seed = hash(p.c)
-			b.blob(p.c, p.size, 2, 6, p.col, rng, 0.2, p.slot)
+			b.blob(p.c, p.size, p.get("rings", 2), p.get("sides", 6), p.col, rng, 0.2, p.slot)
 
 
 func _shade(i: int) -> float:

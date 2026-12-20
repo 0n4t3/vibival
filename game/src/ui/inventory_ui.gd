@@ -68,6 +68,8 @@ var _wash_btn: Button
 var _cats: VBoxContainer
 var _book: VBoxContainer
 var _cat := ""
+var _search: LineEdit
+var _query := ""
 
 
 static func stat_text(stat: String, value: float) -> String:
@@ -1208,11 +1210,22 @@ func _build_book(parent: Control) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	p.get_child(0).add_child(row)
+	# The side bar: a search box over the categories.
+	var side := VBoxContainer.new()
+	side.add_theme_constant_override("separation", 8)
+	row.add_child(side)
+	_search = LineEdit.new()
+	_search.placeholder_text = "Search recipes"
+	_search.clear_button_enabled = true
+	_search.custom_minimum_size = Vector2(186, 0)
+	_search.text_changed.connect(_set_query)
+	_search.text_submitted.connect(func(_t): _search.release_focus())
+	side.add_child(_search)
 	var cscroll := ScrollContainer.new()
-	cscroll.custom_minimum_size = Vector2(186, 470)
+	cscroll.custom_minimum_size = Vector2(186, 430)
 	cscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	row.add_child(cscroll)
-	_fit(cscroll, 470.0, 110.0)
+	side.add_child(cscroll)
+	_fit(cscroll, 430.0, 150.0)
 	_cats = VBoxContainer.new()
 	_cats.custom_minimum_size = Vector2(170, 0)
 	cscroll.add_child(_cats)
@@ -1255,7 +1268,7 @@ func _refresh_book() -> void:
 		var b := Button.new()
 		b.text = c
 		b.toggle_mode = true
-		b.button_pressed = c == _cat
+		b.button_pressed = c == _cat and _query == ""
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.pressed.connect(_set_cat.bind(c))
 		_cats.add_child(b)
@@ -1268,6 +1281,9 @@ func _refresh_book() -> void:
 	_cats.add_child(note)
 	for c in _book.get_children():
 		c.queue_free()
+	if _query != "":
+		_search_results()
+		return
 	if _cat == Items.ADVANCED:
 		for tool in book_rack_tools():
 			var head := Label.new()
@@ -1301,7 +1317,53 @@ func _refresh_book() -> void:
 
 func _set_cat(c: String) -> void:
 	_cat = c
+	if _query != "":
+		_search.text = ""
+		_query = ""
 	_refresh_book()
+
+
+func _set_query(t: String) -> void:
+	_query = t.strip_edges().to_lower()
+	_refresh_book()
+
+
+func book_matches(q: String) -> Array:
+	## The recipes you know whose name, what goes in or category holds
+	## every word of q, one entry for every way of making a thing.
+	var words := q.to_lower().split(" ", false)
+	var out := []
+	var shown := {}
+	for r in Items.recipes_for(where, Game.tiers):
+		if not Game.knows_recipe(r):
+			continue
+		var g := Items.book_group(r)
+		var key: String = g if g != "" else ""
+		if key != "" and shown.has(key):
+			continue
+		var gd: Dictionary = Items.BOOK_GROUPS.get(g, {})
+		var hay: String = (Items.item_name(r.out) + " " + gd.get("title", "") + " " + String(r.get("cat", "")) + " " + String(r.get("verb", ""))).to_lower()
+		for id in r.in:
+			hay += " " + Items.item_name(id).to_lower()
+		if r.has("rack"):
+			hay += " " + Items.item_name(r.rack).to_lower()
+		if Array(words).all(func(w): return w in hay):
+			if key != "":
+				shown[key] = true
+			out.append(r)
+	return out
+
+
+func _search_results() -> void:
+	var list := book_matches(_query)
+	var head := Label.new()
+	head.text = "%d recipe%s for \"%s\"" % [list.size(), "" if list.size() == 1 else "s", _search.text.strip_edges()] if not list.is_empty() \
+			else "No recipes you know match \"%s\"." % _search.text.strip_edges()
+	head.add_theme_font_size_override("font_size", 14)
+	head.modulate = Color(0.9, 0.85, 0.6)
+	_book.add_child(head)
+	for r in list:
+		_book.add_child(_book_entry(r))
 
 
 func _book_entry(r: Dictionary) -> Control:

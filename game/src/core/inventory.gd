@@ -368,9 +368,20 @@ func use_tag(tag: String) -> String:
 	return use_tool(i) if i >= 0 else ""
 
 
+func has_flame() -> bool:
+	## Whether you carry something already burning: a lit torch or lantern.
+	for s in slots:
+		if s != null and (s.id == "torch_lit" or Items.lantern_is_lit(s.id)):
+			return true
+	return false
+
+
 func spark() -> void:
 	## A fire lit with what you carry: a fire striker's chert wears a little.
 	## Worn out, the chert is gone and the iron striker is left, to rebind.
+	## Something already burning (a lit torch or lantern) lights it instead.
+	if has_flame():
+		return
 	var i := tool_slot("fire")
 	if i < 0 or slots[i].id != "fire_striker":
 		return

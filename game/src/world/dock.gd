@@ -98,6 +98,11 @@ func _on_complete(tell := true) -> void:
 		world.add_raft(berth(), rotation.y)
 
 
+func mooring_point() -> Vector3:
+	## Where a raft's line goes round the mooring post (global).
+	return to_global(MOORING + Vector3(0, 0.55, 0))
+
+
 func berth() -> Vector3:
 	## Where a raft lies at this dock (global, at the waterline).
 	var g := to_global(BERTH)

@@ -22,6 +22,7 @@ var _shape: CollisionShape3D
 var _yaws: Array = []
 var _adopted := false
 var _blocked_said := 0.0
+var _saved_cargo: Array = []   # loaded: where each thing on the bed was, [x, z, group], bottom first
 
 
 func setup(w: Node) -> Node3D:
@@ -46,11 +47,16 @@ func _ready() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	settle_load()
+	_drop_gone()
+	_carry()
+
+
+func settle_load() -> void:
+	## Once, after a load: takes up again what was saved lying on its bed.
 	if not _adopted:
 		_adopted = true
 		_adopt()
-	_drop_gone()
-	_carry()
 
 
 # --- What rides on it ----------------------------------------------------------------
@@ -122,7 +128,23 @@ func _drop_gone() -> void:
 
 
 func _adopt() -> void:
-	## After a load: what was saved lying on the bed rides again.
+	## After a load: what was saved lying on the bed rides again. Each was
+	## saved where it sat (a log or a pot is put back at ground height when
+	## loaded, under the bed), so it's found by where it stands, not how high.
+	for sv in _saved_cargo:
+		var best: Node3D = null
+		var best_d := 0.45
+		for n in get_tree().get_nodes_in_group(String(sv[2])):
+			if n in cargo or n.is_queued_for_deletion() or n.get("hauled_by") != null:
+				continue
+			var d := Vector2(n.global_position.x - float(sv[0]), n.global_position.z - float(sv[1])).length()
+			if d < best_d:
+				best_d = d
+				best = n
+		if best:
+			cargo.append(best)
+			_yaws.append(wrapf(best.rotation.y - rotation.y, -PI, PI))
+	_saved_cargo = []
 	for g in LOADS:
 		for n in get_tree().get_nodes_in_group(g):
 			if n in cargo or n.is_queued_for_deletion() or n.get("hauled_by") != null:
@@ -133,14 +155,46 @@ func _adopt() -> void:
 				_yaws.append(wrapf(n.rotation.y - rotation.y, -PI, PI))
 
 
+const BED_W := 1.0   # room across the bed between the side rails, for logs
+
 func _carry() -> void:
+	## Logs lie along the bed side by side, as thick as they are, centred
+	## between the rails, a layer resting on the one below once a row is full
+	## (spaced by `space_for` they went through each other). Everything else
+	## is set along the bed by its space, on top of any logs.
+	var rows: Array = []   # [[log, ...], ...] bottom first
+	var w := 0.0
+	for c in cargo:
+		if c.is_in_group("logs") and c.has_method("radius"):
+			var d: float = c.radius() * 2.0 + 0.01
+			if rows.is_empty() or (w + d > BED_W and w > 0.0):
+				rows.append([])
+				w = 0.0
+			rows.back().append(c)
+			w += d
+	var ly := 0.0
+	for r in rows:
+		var total := 0.0
+		var thick := 0.0
+		for c in r:
+			total += c.radius() * 2.0 + 0.01
+			thick = maxf(thick, c.radius() * 2.0)
+		var x := -total * 0.5
+		for c in r:
+			var d: float = c.radius() * 2.0 + 0.01
+			c.global_position = to_global(Vector3(x + d * 0.5, BED_Y + ly, 0.1))
+			c.rotation = Vector3(0, wrapf(rotation.y + PI * 0.5, -PI, PI), 0)  # along the bed
+			x += d
+		ly += thick + 0.005
 	var fill := 0.0
 	for i in cargo.size():
 		var c: Node3D = cargo[i]
+		if c.is_in_group("logs") and c.has_method("radius"):
+			continue
 		var s := space_for(c)
 		var z: float = -0.45 + (fill + s * 0.5) * 0.32
 		var layer := floori(fill / 2.0)
-		c.global_position = to_global(Vector3(0, BED_Y + layer * 0.26, z))
+		c.global_position = to_global(Vector3(0, BED_Y + layer * 0.26 + ly, z))
 		c.rotation = Vector3(0, wrapf(rotation.y + _yaws[i], -PI, PI), 0)
 		fill += s
 
@@ -256,8 +310,24 @@ func interact(player: Node) -> void:
 
 func to_dict() -> Dictionary:
 	var p := global_position
-	return {"pos": [p.x, p.y, p.z], "yaw": rotation.y}
+	var on := []
+	_drop_gone()
+	for c in cargo:
+		var g := ""
+		for l in LOADS:
+			if c.is_in_group(l):
+				g = l
+				break
+		if g == "" and "species" in c:
+			g = "creatures"
+		if g != "":
+			on.append([c.global_position.x, c.global_position.z, g])
+	return {"pos": [p.x, p.y, p.z], "yaw": rotation.y, "cargo": on}
 
 
 func from_dict(d: Dictionary) -> void:
 	rotation.y = float(d.get("yaw", 0.0))
+	_saved_cargo = []
+	for c in d.get("cargo", []):
+		if c is Array and c.size() == 3:
+			_saved_cargo.append(c)

@@ -38,8 +38,8 @@ warning.
   Uranocentrodon live, never inland by puddles and ponds, and guts piles and
   carcasses never draw one. Once it has seen you, it can still chase you
   inland.
-- **Light lasts three times as long**: a lit torch, a lantern in your hand or
-  hung up, and a campfire's fuel.
+- **Light lasts three times as long**: a lit torch, a lit lantern in your bag
+  or hung up, and a campfire's fuel.
 - **A bow drill from cordage**: two sticks and one cordage, made by hand
   without a workbench and known from the start. The recipe with string is
   still there too.

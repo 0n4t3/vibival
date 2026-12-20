@@ -628,7 +628,7 @@ func _rebuild_collision() -> void:
 		var cs := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
 		cyl.radius = 0.35
-		cyl.height = -g + 0.1
+		cyl.height = maxf(-g + 0.1, 0.05)   # never negative where the ground rises above the floor
 		cs.shape = cyl
 		cs.position = Vector3(s.x, g * 0.5, s.z)
 		_outline.add_child(cs)
@@ -651,7 +651,7 @@ func _shapes(id: String) -> Array:
 		var cs := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
 		cyl.radius = STILT_R
-		cyl.height = -g + SINK
+		cyl.height = maxf(-g + SINK, 0.05)
 		cs.shape = cyl
 		cs.position = Vector3(s.x, (g - SINK) * 0.5, s.z)
 		return [cs]
@@ -838,7 +838,9 @@ func _pieces(id: String, k: int) -> Array:
 			var n := 14
 			var w := (ROOF_Z.y - ROOF_Z.x) / n
 			for j in n:
-				var z := ROOF_Z.x + (j + 0.5) * w
+				# The right side's boards a hair along from the left's: where
+				# they cross at the ridge their sides mustn't share a plane.
+				var z := ROOF_Z.x + (j + 0.5) * w + (0.004 if side > 0.0 else 0.0)
 				out.append(_box(j * 4 / n, r.mid + r.normal * 0.03 + Vector3(0, 0, z), Vector3(r.len + 0.1, 0.05, w - 0.015), fern * _shade(j + 3), "wood", r.basis))
 			for c in 4:
 				var z := lerpf(ROOF_Z.x + 0.5, ROOF_Z.y - 0.5, c / 3.0) + side * 0.2

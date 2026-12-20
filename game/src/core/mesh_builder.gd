@@ -8,6 +8,12 @@ extends RefCounted
 ## points to.
 
 var _surf := {}
+## Set to draw whatever comes next moved, turned or scaled (identity: as given).
+var xform := Transform3D.IDENTITY:
+	set(v):
+		xform = v
+		_moved = v != Transform3D.IDENTITY
+var _moved := false
 
 
 func _arrays(slot: String) -> Array:
@@ -18,6 +24,10 @@ func _arrays(slot: String) -> Array:
 
 func tri(a: Vector3, b: Vector3, c: Vector3, col: Color, slot := "solid") -> void:
 	var s := _arrays(slot)
+	if _moved:
+		a = xform * a
+		b = xform * b
+		c = xform * c
 	var n := (c - a).cross(b - a)
 	n = n.normalized() if n.length_squared() > 0.0 else Vector3.UP
 	s[0].append(a); s[0].append(b); s[0].append(c)

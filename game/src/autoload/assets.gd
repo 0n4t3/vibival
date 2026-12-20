@@ -149,6 +149,20 @@ void fragment() {
 }
 """
 
+## Writes depth and nothing else, before the water (the lowest render
+## priority): laid across an open vessel's mouth, it keeps the swamp's water
+## plane from showing inside a barrel or crock standing in the shallows. Only
+## later transparent things are hidden by it; the vessel's own (opaque)
+## liquid still shows.
+const WATER_MASK_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_always, shadows_disabled;
+void fragment() {
+	ALBEDO = vec3(0.0);
+	ALPHA = 0.0;
+}
+"""
+
 
 func _build_materials() -> void:
 	var solid := StandardMaterial3D.new()
@@ -213,6 +227,12 @@ func _build_materials() -> void:
 	water.shader.code = WATER_SHADER
 	water.set_shader_parameter("waves", 0.0 if Settings.quality == Settings.Quality.LOW else 1.0)
 	materials["water"] = water
+
+	var water_mask := ShaderMaterial.new()
+	water_mask.shader = Shader.new()
+	water_mask.shader.code = WATER_MASK_SHADER
+	water_mask.render_priority = Material.RENDER_PRIORITY_MIN
+	materials["water_mask"] = water_mask
 
 	for slot in materials.keys():
 		var override := _pack_resource("materials", slot)
@@ -802,7 +822,7 @@ func compost_basket(b, rng: RandomNumberGenerator, done := 1.0, at := Vector3.ZE
 			var along := Vector3(1, 0, 0) if side < 2 else Vector3(0, 0, 1)
 			var out := Vector3(0, 0, hw if side == 0 else -hw) if side < 2 else Vector3(hw if side == 2 else -hw, 0, 0)
 			var tint := board * (0.9 + 0.08 * ((k + side) % 3)) * (0.85 if side >= 2 else 1.0)
-			var bs := Vector3(COMPOST_W * size + 0.06 * size, 0.1 * size, 0.025 * size) if side < 2 else Vector3(0.025 * size, 0.1 * size, COMPOST_W * size)
+			var bs := Vector3(COMPOST_W * size + 0.06 * size, 0.1 * size, 0.025 * size) if side < 2 else Vector3(0.025 * size, 0.094 * size, COMPOST_W * size)   # a touch lower: no shared faces at the corners
 			b.box(at + out + Vector3(0, y, 0), bs, tint, Basis(), "wood")
 			if k == built - 1 and done >= 1.0:
 				lashing(b, at + out + along * hw * 0.98 + Vector3(0, y - 0.05 * size, 0), at + out + along * hw * 0.98 + Vector3(0, y + 0.05 * size, 0), 0.032 * size, 2)
@@ -1071,7 +1091,30 @@ func _item_mesh(b, rng: RandomNumberGenerator, id: String) -> void:
 			b.box(Vector3(0, 0.025, 0), Vector3(1.9, 0.05, 0.2), col, Basis(), "wood")
 			b.box(Vector3(0, 0.051, 0.04), Vector3(1.86, 0.002, 0.012), col * 0.85, Basis(), "wood")
 		"rock":
-			b.blob(Vector3(0, 0.075, 0), Vector3(0.14, 0.085, 0.12), 3, 7, Color(0.55, 0.55, 0.52), rng, 0.15, "stone")
+			# A lump of rock in the item's own colour, and what shows in it:
+			# copper threads, malachite stains, a rusty crust.
+			var lump := Vector3(0.14, 0.085, 0.12)
+			b.blob(Vector3(0, 0.075, 0), lump, 3, 7, col, rng, 0.15, "stone")
+			# A point on the lump's upper surface (it is drawn a little rough,
+			# so sit things just proud of it).
+			var on_top := func(a: float, up: float) -> Vector3:
+				var d := Vector3(cos(a) * sqrt(1.0 - up * up), up, sin(a) * sqrt(1.0 - up * up))
+				return Vector3(0, 0.075, 0) + d * lump * 1.0
+			match id:
+				"native_copper":
+					for i in 6:
+						var a := rng.randf() * TAU
+						b.blob(on_top.call(a, rng.randf_range(0.25, 0.85)), Vector3(0.04, 0.014, 0.022), 1, 5, FLASK_COPPER.lightened(0.1), rng, 0.3, "metal")
+				"copper_ore":
+					for i in 5:
+						var a := rng.randf() * TAU
+						b.blob(on_top.call(a, rng.randf_range(0.2, 0.8)), Vector3(0.05, 0.022, 0.045), 2, 5,
+								col.lightened(0.25 + 0.1 * (i % 2)), rng, 0.3, "solid")
+				"meteoric_iron", "meteoric_iron_large":
+					for i in 4:
+						var a := rng.randf() * TAU
+						b.blob(on_top.call(a, rng.randf_range(0.3, 0.8)), Vector3(0.05, 0.02, 0.04), 2, 5, Color(0.55, 0.3, 0.14), rng, 0.3, "stone")
+					b.blob(Vector3(0.03, 0.155, 0.0), Vector3(0.04, 0.012, 0.03), 1, 6, Color(0.5, 0.5, 0.52), rng, 0.2, "metal")
 		"flint":
 			# A chalky nodule broken open on one side to show the dark chert.
 			b.blob(Vector3(0, 0.07, 0), Vector3(0.12, 0.075, 0.1), 3, 6, CORTEX, rng, 0.2, "stone")
@@ -1156,9 +1199,18 @@ func _item_mesh(b, rng: RandomNumberGenerator, id: String) -> void:
 		"whorl":
 			whorl(b, col, Vector3(0, 0.008, 0), Vector3.UP)
 		"rod":
-			# A long tapered pole (lying along x like the spear).
-			stick(b, rng, Vector3(-0.65, 0.02, 0), Vector3(0.3, 0.02, 0), 0.017)
-			b.cylinder(Vector3(0.3, 0.02, 0), Vector3(0.7, 0.02, 0), 0.017, 0.008, 6, CUT_WOOD, Color(-1, 0, 0), "wood")
+			# A long tapered pole (lying along x like the spear), in its own
+			# wood's colour (a hardened pole is fire-darkened); a shod pole
+			# has its copper or iron shoe on the foot.
+			var pole_col: Color = col if id != "rod_blank" else WOOD
+			b.tube([Vector3(-0.65, 0.02, 0), Vector3(-0.2, 0.021, 0.004), Vector3(0.3, 0.02, 0)], [0.017, 0.0165, 0.016], 6,
+					[pole_col, pole_col * 0.93, pole_col * 1.04], "wood")
+			var shoe := {"copper_shod_pole": FLASK_COPPER, "iron_shod_pole": Color(0.42, 0.43, 0.45)}
+			if shoe.has(id):
+				b.cylinder(Vector3(0.3, 0.02, 0), Vector3(0.6, 0.02, 0), 0.016, 0.014, 6, pole_col, Color(-1, 0, 0), "wood")
+				pole_shoe(b, shoe[id], Transform3D(Basis(), Vector3(0.66, 0, 0)))
+			else:
+				b.cylinder(Vector3(0.3, 0.02, 0), Vector3(0.7, 0.02, 0), 0.017, 0.008, 6, pole_col if id != "rod_blank" else CUT_WOOD, Color(-1, 0, 0), "wood")
 		"blowpipe":
 			# A length of the pole's Calamites wood (as "rod"), bored hollow,
 			# with a clay tip (the item's colour: raw, or fired) on one end.
@@ -1328,6 +1380,26 @@ func _item_mesh(b, rng: RandomNumberGenerator, id: String) -> void:
 			fish_trap(b, rng, 1.0, Vector3.ZERO, 0.6)
 		"snare":
 			snare_kit(b, rng, 1.0)
+		"furnace":
+			# The clay furnace in small: a ring of river stones, a clay shaft
+			# narrowing up from it, its tuyere low on one side.
+			for i in 8:
+				var a := TAU * i / 8.0
+				b.blob(Vector3(cos(a) * 0.17, 0.035, sin(a) * 0.17), Vector3(0.06, 0.04, 0.05), 2, 6, Color(0.5, 0.5, 0.47) * (0.9 + 0.05 * (i % 3)), rng, 0.2, "stone")
+			b.cylinder(Vector3(0, 0.05, 0), Vector3(0, 0.42, 0), 0.16, 0.11, 12, col, col.darkened(0.5), "clay")
+			b.cylinder(Vector3(0, 0.42, 0), Vector3(0, 0.425, 0), 0.08, 0.08, 12, Color(0.1, 0.08, 0.07), Color(-1, 0, 0), "solid")
+			b.cylinder(Vector3(0.1, 0.1, 0), Vector3(0.24, 0.1, 0), 0.03, 0.025, 8, col.lightened(0.08), Color(0.12, 0.09, 0.07), "clay")
+		"clamp":
+			# A charcoal clamp: a low dome of clay and earth over stacked
+			# firewood, round ends of the wood showing at the foot, a smoke
+			# hole at the top.
+			b.blob(Vector3(0, 0.06, 0), Vector3(0.22, 0.12, 0.2), 3, 10, col, rng, 0.12, "clay")
+			for i in 5:
+				var a := -0.9 + i * 0.45
+				var at := Vector3(cos(a) * 0.2, 0.03, sin(a) * 0.18)
+				b.cylinder(at - Vector3(cos(a), 0, sin(a)) * 0.03, at + Vector3(cos(a), 0, sin(a)) * 0.03, 0.022, 0.022, 7,
+						WOOD * (0.9 + 0.08 * (i % 2)), CUT_WOOD, "wood")
+			b.cylinder(Vector3(0, 0.17, 0), Vector3(0, 0.185, 0), 0.03, 0.025, 8, Color(0.12, 0.1, 0.09), Color(0.05, 0.04, 0.04), "solid")
 		"compost":
 			# A dark, crumbly handful.
 			b.blob(Vector3(0, 0.03, 0), Vector3(0.12, 0.04, 0.1), 2, 6, col, rng, 0.35, "organic")
@@ -1452,10 +1524,12 @@ func _item_mesh(b, rng: RandomNumberGenerator, id: String) -> void:
 			if id == "suture_kit":
 				b.cylinder(Vector3(-0.03, 0.03, 0), Vector3(0.03, 0.03, 0), 0.016, 0.016, 8, Color(0.92, 0.88, 0.74), Color(-1, 0, 0), "fiber")
 			b.cylinder(Vector3(-0.05, 0.028, 0.026), Vector3(0.05, 0.028, 0.026), 0.002, 0.001, 4, Items.def("iron_needle").color, Color(-1, 0, 0), "metal")
+		"whetstone_slip":
+			whetstone_slip(b, col)
 		"pocket_stone":
 			b.box(Vector3(0, 0.012, 0), Vector3(0.13, 0.024, 0.045), col, Basis(), "wood")
 			if id == "pocket_whetstone":
-				b.box(Vector3(0, 0.027, 0), Vector3(0.11, 0.008, 0.03), Items.def("whetstone_slip").color, Basis(), "stone")
+				whetstone_slip(b, Items.def("whetstone_slip").color, Vector3(0, 0.023, 0))
 		"barrel":
 			barrel(b, col, id == "vessel_sealed_barrel")
 		"crate":
@@ -1505,15 +1579,17 @@ func crate(b, col: Color) -> void:
 	b.box(Vector3(0, 0.34, 0), Vector3(0.92, 0.68, 0.66), col, Basis(), "wood")
 	for y in [0.05, 0.63]:
 		b.box(Vector3(0, y, 0), Vector3(0.95, 0.09, 0.69), col * 0.82, Basis(), "wood")
+	# The corner battens stand a little proud of the bands and the top, so no
+	# two faces share a plane (that flickers as you move).
 	for x in [-0.42, 0.42]:
-		b.box(Vector3(x, 0.34, 0), Vector3(0.09, 0.68, 0.69), col * 0.82, Basis(), "wood")
+		b.box(Vector3(x, 0.343, 0), Vector3(0.09, 0.686, 0.71), col * 0.82, Basis(), "wood")
 
 
 func handcart(b, col: Color) -> void:
 	## Bed along Z, wheels on the axle, handles reaching to -Z (you pull it).
 	b.box(Vector3(0, 0.56, 0.1), Vector3(1.0, 0.07, 1.5), col, Basis(), "wood")
 	for x in [-0.49, 0.49]:
-		b.box(Vector3(x, 0.66, 0.1), Vector3(0.05, 0.16, 1.5), col * 0.85, Basis(), "wood")
+		b.box(Vector3(x, 0.66, 0.1), Vector3(0.05, 0.16, 1.52), col * 0.85, Basis(), "wood")   # a little past the bed's ends
 		b.box(Vector3(x * 0.92, 0.6, -0.95), Vector3(0.06, 0.06, 0.8), col * 0.9, Basis(), "wood")
 		b.cylinder(Vector3(x * 1.2 - 0.04, 0.42, 0.2), Vector3(x * 1.2 + 0.04, 0.42, 0.2), 0.42, 0.42, 14, col * 0.72, col * 0.6, "wood")
 	b.cylinder(Vector3(-0.62, 0.42, 0.2), Vector3(0.62, 0.42, 0.2), 0.035, 0.035, 8, col * 0.6, Color(-1, 0, 0), "wood")
@@ -1532,8 +1608,8 @@ func chair(b, col: Color) -> void:
 	for x in [-0.19, 0.19]:
 		for z in [-0.19, 0.19]:
 			b.box(Vector3(x, 0.22, z), Vector3(0.045, 0.44, 0.045), col * 0.85, Basis(), "wood")
-		b.box(Vector3(x, 0.7, 0.2), Vector3(0.045, 0.5, 0.04), col * 0.85, Basis(), "wood")
-	b.box(Vector3(0, 0.88, 0.2), Vector3(0.42, 0.1, 0.03), col, Basis(), "wood")
+		b.box(Vector3(x, 0.7, 0.205), Vector3(0.045, 0.5, 0.04), col * 0.85, Basis(), "wood")   # just behind the seat's edge
+	b.box(Vector3(0, 0.88, 0.206), Vector3(0.42, 0.1, 0.03), col, Basis(), "wood")
 
 
 func lamp(b, col: Color, lit_flame: bool, iron := false) -> void:
@@ -1563,20 +1639,26 @@ func lamp(b, col: Color, lit_flame: bool, iron := false) -> void:
 		b.blob(Vector3(0, 0.115, 0), Vector3(0.018, 0.035, 0.018), 1, 5, Color(1.0, 0.76, 0.32), RandomNumberGenerator.new(), 0.0)
 
 
-func framed_pack(b, col: Color, rng: RandomNumberGenerator) -> void:
+func framed_pack(b, col: Color, rng: RandomNumberGenerator, done := 6) -> void:
 	## A wooden back frame, standing proud of the cloth sack lashed onto it,
-	## with two shoulder straps and a tied-off neck.
+	## with two shoulder straps and a tied-off neck. `done` < 6 is still being
+	## made (work_spot.gd): the sack set on, two bands, the neck, the straps.
 	var wood := Color(0.62, 0.48, 0.30)
 	for x in [-0.17, 0.17]:
 		b.box(Vector3(x, 0.03, 0), Vector3(0.045, 0.045, 0.78), wood, Basis(), "wood")
 	for z in [-0.33, -0.1, 0.14, 0.33]:
 		b.box(Vector3(0, 0.06, z), Vector3(0.43, 0.022, 0.05), wood * 0.88, Basis(), "wood")
+	if done < 1:
+		# The sack lying beside the frame, waiting.
+		b.blob(Vector3(0.42, 0.06, 0.0), Vector3(0.14, 0.06, 0.24), 3, 11, col, rng, 0.08, "fiber")
+		return
 	b.blob(Vector3(0, 0.19, 0.0), Vector3(0.185, 0.135, 0.27), 3, 11, col, rng, 0.05, "fiber")
 	b.cylinder(Vector3(0, 0.2, -0.24), Vector3(0, 0.2, -0.335), 0.065, 0.04, 8, col * 0.88, Color(-1, 0, 0), "fiber")
-	lashing(b, Vector3(0, 0.2, -0.285), Vector3(0, 0.2, -0.305), 0.058, 2)
+	if done >= 4:
+		lashing(b, Vector3(0, 0.2, -0.285), Vector3(0, 0.2, -0.305), 0.058, 2)
 	var strap := Color(0.36, 0.27, 0.17)
 	# Two bands holding the sack down onto the frame.
-	for z in [-0.1, 0.14]:
+	for z in ([-0.1, 0.14] as Array).slice(0, clampi(done - 1, 0, 2)):
 		var band := []
 		var radii := []
 		var tints := []
@@ -1587,7 +1669,7 @@ func framed_pack(b, col: Color, rng: RandomNumberGenerator) -> void:
 			tints.append(strap)
 		b.tube(band, radii, 4, tints)
 	# Shoulder straps, looped out from each rail.
-	for side in [-1.0, 1.0]:
+	for side in ([-1.0, 1.0] as Array).slice(0, clampi(done - 4, 0, 2)):
 		var loop := []
 		var radii := []
 		var tints := []
@@ -1654,20 +1736,20 @@ func bed(b, col: Color) -> void:
 		for z in [-0.48, 0.48]:
 			b.box(Vector3(x, 0.17 if x > 0.0 else 0.36, z), Vector3(0.09, 0.34 if x > 0.0 else 0.72, 0.09), dark, Basis(), "wood")
 	b.box(Vector3(-0.98, 0.5, 0), Vector3(0.05, 0.42, 0.9), col, Basis(), "wood")
-	b.box(Vector3(-0.98, 0.72, 0), Vector3(0.09, 0.05, 1.05), dark, Basis(), "wood")
+	b.box(Vector3(-0.98, 0.72, 0), Vector3(0.1, 0.05, 1.07), dark, Basis(), "wood")   # proud of the posts: no shared faces
 	b.box(Vector3(0.98, 0.34, 0), Vector3(0.05, 0.2, 0.9), col, Basis(), "wood")
 	for i in 7:
-		b.box(Vector3(-0.78 + i * 0.26, 0.3, 0), Vector3(0.09, 0.02, 0.9), dark, Basis(), "wood")
+		b.box(Vector3(-0.78 + i * 0.26, 0.3, 0), Vector3(0.09, 0.02, 0.88), dark, Basis(), "wood")
 	var tick := Color(0.84, 0.79, 0.66)
 	b.box(Vector3(0, 0.39, 0), Vector3(1.86, 0.17, 0.9), tick, Basis(), "fiber")
 	for x in [-0.6, -0.2, 0.2, 0.6]:
 		b.box(Vector3(x, 0.477, 0), Vector3(0.012, 0.005, 0.91), tick * 0.76, Basis(), "fiber")
 	b.blob(Vector3(-0.68, 0.52, 0), Vector3(0.2, 0.065, 0.32), 2, 8, Color(0.92, 0.89, 0.80), RandomNumberGenerator.new(), 0.03, "fiber")
 	var wool := Color(0.42, 0.34, 0.27)
-	b.box(Vector3(0.3, 0.49, 0), Vector3(1.26, 0.035, 0.96), wool, Basis(), "fiber")
+	b.box(Vector3(0.29, 0.49, 0), Vector3(1.24, 0.035, 0.97), wool, Basis(), "fiber")
 	b.box(Vector3(-0.28, 0.512, 0), Vector3(0.14, 0.02, 0.96), wool * 1.3, Basis(), "fiber")
 	for z in [-0.485, 0.485]:
-		b.box(Vector3(0.3, 0.42, z), Vector3(1.26, 0.15, 0.02), wool * 0.92, Basis(), "fiber")
+		b.box(Vector3(0.29, 0.42, z), Vector3(1.23, 0.15, 0.02), wool * 0.92, Basis(), "fiber")
 
 
 # --- Shared item parts (also used by the crafting work spot) -------------------
@@ -1889,7 +1971,7 @@ func lashing(b, from: Vector3, to: Vector3, r: float, turns: int) -> void:
 		b.cylinder(c - axis, c + axis, r, r, 6, CORD * (0.9 + 0.1 * (k % 2)), Color(-1, 0, 0), "fiber", false)
 
 
-func pot(b, col: Color, scale: float, height := 1.0, at := Vector3.ZERO) -> void:
+func pot(b, col: Color, scale: float, height := 1.0, at := Vector3.ZERO, slot := "clay") -> void:
 	## A coil-built pot, revolved from its profile. `height` < 1 leaves it
 	## unfinished (the top coils not yet pressed on).
 	var outer := [Vector2(0.0, 0.0), Vector2(0.06, 0.0), Vector2(0.1, 0.03), Vector2(0.115, 0.08),
@@ -1904,7 +1986,7 @@ func pot(b, col: Color, scale: float, height := 1.0, at := Vector3.ZERO) -> void
 	for p in inner:
 		if p.y <= top + 0.001:
 			prof.append(p * scale)
-	b.lathe(prof, 10 if scale < 1.5 else 16, col, "clay", at)
+	b.lathe(prof, 10 if scale < 1.5 else 16, col, slot, at)
 
 
 func lizard(b, rng: RandomNumberGenerator, col: Color, at := Vector3.ZERO, s := 1.0) -> void:
@@ -2546,6 +2628,13 @@ const WHET_FACE := Color(0.47, 0.46, 0.43)
 const WHET_WORN := Color(0.41, 0.41, 0.39)
 
 
+func whetstone_slip(b, col: Color, at := Vector3.ZERO, xf := Basis()) -> void:
+	## A thin flat sliver split from a whetstone, its underside on `at`: grey
+	## stone with the darker sediment band down its sides and a pale honed face.
+	b.box(at + xf * Vector3(0, 0.004, 0), Vector3(0.11, 0.008, 0.03), WHET_BAND.lerp(col, 0.4), xf, "stone")
+	b.box(at + xf * Vector3(0, 0.0085, 0), Vector3(0.104, 0.001, 0.024), col.lightened(0.12), xf, "stone")
+
+
 func whetstone(b, rng: RandomNumberGenerator, size: Vector3, at := Vector3.ZERO) -> void:
 	## A river stone ground into a long honing bar `size` across, its underside
 	## on `at`: rounded corners and shoulders, a darker sediment band round its
@@ -2788,9 +2877,194 @@ const DOCK_BLUEPRINT := [
 ]
 
 
+## The end-game blueprints are drawn the same way. The dock house and the
+## hardwood house take two sheets laid side by side (BLUEPRINT_SHEETS): the
+## house from the side on the left sheet (x < 0), its plan on the right.
+const BLUEPRINT_SHEETS := {"blueprint_dock_house": 2, "blueprint_hardwood_house": 2}
+var _plans := {}
+
+
 func blueprint_lines(g: int, out := "blueprint_softwood_house") -> Array:
-	var plan: Array = DOCK_BLUEPRINT if out == "blueprint_dock" else BLUEPRINT
+	var plan: Array = blueprint_plan(out)
 	return plan[clampi(g, 0, plan.size() - 1)]
+
+
+func blueprint_plan(out: String) -> Array:
+	## Every group of lines in a blueprint's drawing, in the order drawn.
+	if not _plans.has(out):
+		match out:
+			"blueprint_dock":
+				_plans[out] = DOCK_BLUEPRINT
+			"blueprint_outpost":
+				_plans[out] = _outpost_plan()
+			"blueprint_dock_house":
+				_plans[out] = _dock_house_plan()
+			"blueprint_hardwood_house":
+				_plans[out] = _hardwood_plan()
+			_:
+				_plans[out] = BLUEPRINT
+	return _plans[out]
+
+
+static func blueprint_sheet_spots(out: String) -> Array:
+	## Where each sheet of a blueprint lies, from where the drawing is centred.
+	if BLUEPRINT_SHEETS.get(out, 1) == 2:
+		return [Vector2(-0.236, 0.0), Vector2(0.236, 0.0)]
+	return [Vector2.ZERO]
+
+
+static func _l(ax: float, ay: float, bx: float, by: float) -> Array:
+	return [Vector2(ax, ay), Vector2(bx, by)]
+
+
+static func _rect(x0: float, y0: float, x1: float, y1: float) -> Array:
+	return [_l(x0, y0, x1, y0), _l(x1, y0, x1, y1), _l(x1, y1, x0, y1), _l(x0, y1, x0, y0)]
+
+
+static func _span(x0: float, x1: float, y: float, tick := 0.005) -> Array:
+	## A measurement across: the line and a tick at each end.
+	return [_l(x0, y, x1, y), _l(x0, y - tick, x0, y + tick), _l(x1, y - tick, x1, y + tick)]
+
+
+static func _rise(x: float, y0: float, y1: float, tick := 0.005) -> Array:
+	## A measurement up the sheet.
+	return [_l(x, y0, x, y1), _l(x - tick, y0, x + tick, y0), _l(x - tick, y1, x + tick, y1)]
+
+
+static func _waves(x0: float, x1: float, y: float, n: int) -> Array:
+	## A wavy water line.
+	var out := []
+	for i in n:
+		var a := lerpf(x0, x1, i / float(n))
+		var c := lerpf(x0, x1, (i + 1) / float(n))
+		out.append(_l(a, y + (0.0 if i % 2 == 0 else 0.005), c, y + (0.005 if i % 2 == 0 else 0.0)))
+	return out
+
+
+static func _outpost_plan() -> Array:
+	## The outpost: the little hut from the front on its stone footings, one
+	## step up, then from above with its windows, step and hearth. 7 groups.
+	var footings := [_l(-0.2, -0.11, -0.02, -0.11)]
+	for x in [-0.17, -0.11, -0.05]:
+		footings.append_array([_l(x - 0.012, -0.09, x + 0.012, -0.09), _l(x - 0.012, -0.09, x - 0.012, -0.11), _l(x + 0.012, -0.09, x + 0.012, -0.11)])
+	var walls := [_l(-0.185, -0.09, -0.035, -0.09)]
+	walls.append_array([_l(-0.175, -0.09, -0.175, 0.0), _l(-0.045, -0.09, -0.045, 0.0), _l(-0.175, 0.0, -0.045, 0.0)])
+	var door := [_l(-0.125, -0.09, -0.125, -0.02), _l(-0.095, -0.09, -0.095, -0.02), _l(-0.125, -0.02, -0.095, -0.02),
+		_l(-0.132, -0.1, -0.088, -0.1), _l(-0.132, -0.1, -0.132, -0.11), _l(-0.088, -0.1, -0.088, -0.11)]
+	var roof := [_l(-0.195, -0.005, -0.11, 0.06), _l(-0.11, 0.06, -0.025, -0.005), _l(-0.195, -0.005, -0.025, -0.005),
+		_l(-0.07, 0.027, -0.07, 0.078), _l(-0.054, 0.015, -0.054, 0.078), _l(-0.072, 0.078, -0.052, 0.078)]
+	var above := _rect(0.04, -0.06, 0.17, 0.07)
+	var openings := [_l(0.036, -0.005, 0.036, 0.015), _l(0.044, -0.005, 0.044, 0.015), _l(0.166, -0.005, 0.166, 0.015), _l(0.174, -0.005, 0.174, 0.015),
+		_l(0.09, -0.066, 0.09, -0.054), _l(0.12, -0.066, 0.12, -0.054), _l(0.09, -0.06, 0.09, -0.08), _l(0.12, -0.06, 0.12, -0.08), _l(0.09, -0.08, 0.12, -0.08)]
+	var hearth := [_l(0.14, 0.07, 0.14, 0.04), _l(0.14, 0.04, 0.17, 0.04), _l(0.14, 0.04, 0.17, 0.07)]
+	hearth.append_array(_span(0.04, 0.17, 0.09))
+	hearth.append_array(_rise(0.19, -0.06, 0.07))
+	return [footings, walls, door, roof, above, openings, hearth]
+
+
+static func _hardwood_plan() -> Array:
+	## The hardwood house over two sheets: from the side on the left, up on
+	## its stilts with the veranda and the long stair down; from above on the
+	## right, the dividing wall, windows, hearth and stair. 15 groups.
+	var g := 0.03                 # a metre on the side view
+	var back := -0.42             # its back wall
+	var floor_y := -0.13 + 2.2 * g
+	var top := floor_y + 2.8 * g
+	var front := back + 6.0 * g   # the front wall
+	var edge := back + 8.0 * g    # the veranda's edge
+	var foot := edge + 4.0 * g    # the foot of the stair
+	var stilts := [_l(-0.455, -0.13, -0.025, -0.13)]
+	for x in [back + 0.01, back + 3.0 * g, front - 0.005]:
+		stilts.append(_l(x, -0.13, x, floor_y))
+	var floor := [_l(back - 0.005, floor_y, edge, floor_y), _l(back - 0.005, floor_y - 0.006, edge, floor_y - 0.006), _l(edge - 0.005, -0.13, edge - 0.005, floor_y)]
+	var walls := [_l(back, floor_y, back, top), _l(front, floor_y, front, top), _l(back, top, front, top)]
+	var windows := []
+	for z in [-1.3, 1.3]:
+		var x: float = back + (3.0 + z) * g
+		windows.append_array(_rect(x - 0.012, floor_y + 0.03, x + 0.012, floor_y + 0.062))
+	var mid := back + 3.95 * g
+	var ridge := floor_y + 4.7 * g
+	var eave := floor_y + 2.6 * g
+	var roof := [_l(back - 0.4 * g, eave, mid, ridge), _l(mid, ridge, edge + 0.3 * g, eave), _l(back - 0.4 * g, eave, edge + 0.3 * g, eave),
+		_l(mid - 0.008, ridge + 0.004, mid + 0.008, ridge + 0.004)]
+	var veranda := [_l(front, floor_y + 0.025, edge, floor_y + 0.025), _l(edge - 0.005, floor_y, edge - 0.005, eave)]
+	for i in 3:
+		var x := front + (i + 1) * 0.5 * g * 1.0
+		veranda.append(_l(x, floor_y, x, floor_y + 0.025))
+	var stair := [_l(edge, floor_y, foot, -0.13), _l(edge, floor_y + 0.02, foot, -0.11)]
+	for i in range(1, 6):
+		var x := lerpf(edge, foot, i / 6.0)
+		var y := lerpf(floor_y, -0.13, i / 6.0)
+		stair.append(_l(x - 0.02, y, x, y))
+	# From above, a metre to 0.03: back wall at y 0.13, front wall at -0.05.
+	var cx := 0.235
+	var cy := 0.04
+	var outline := _rect(cx - 0.12, -0.05, cx + 0.12, 0.13)
+	var divide := [_l(cx + 0.04, 0.13, cx + 0.04, 0.065), _l(cx + 0.04, 0.03, cx + 0.04, -0.05)]
+	var porch := [_l(cx - 0.055, -0.056, cx - 0.055, -0.044), _l(cx - 0.025, -0.056, cx - 0.025, -0.044),
+		_l(cx - 0.12, -0.05, cx - 0.12, -0.11), _l(cx + 0.12, -0.05, cx + 0.12, -0.11), _l(cx - 0.12, -0.11, cx + 0.12, -0.11)]
+	var steps := [_l(cx - 0.02, -0.11, cx - 0.02, -0.155), _l(cx + 0.02, -0.11, cx + 0.02, -0.155)]
+	for i in 4:
+		var y := -0.12 - i * 0.011
+		steps.append(_l(cx - 0.02, y, cx + 0.02, y))
+	var panes := []
+	for x in [-2.6, 2.6]:
+		panes.append(_l(cx + x * g - 0.012, 0.136, cx + x * g + 0.012, 0.136))
+	for x in [-2.5, 2.5]:
+		panes.append(_l(cx + x * g - 0.012, -0.056, cx + x * g + 0.012, -0.056))
+	for z in [-1.3, 1.3]:
+		panes.append(_l(cx - 0.126, cy - z * g - 0.012, cx - 0.126, cy - z * g + 0.012))
+		panes.append(_l(cx + 0.126, cy - z * g - 0.012, cx + 0.126, cy - z * g + 0.012))
+	var hx := cx - 2.9 * g
+	var hy := cy + 2.1 * g
+	var hearth := _rect(hx - 0.01, hy - 0.01, hx + 0.01, hy + 0.01)
+	hearth.append(_l(hx - 0.01, hy - 0.01, hx + 0.01, hy + 0.01))
+	var sizes := _span(cx - 0.12, cx + 0.12, 0.15)
+	sizes.append_array(_rise(cx + 0.145, -0.05, 0.13))
+	var scale := _rise(-0.45, -0.13, ridge)
+	scale.append(_l(-0.42, -0.155, -0.3, -0.155))
+	for i in 5:
+		scale.append(_l(-0.42 + i * 0.03, -0.16, -0.42 + i * 0.03, -0.15))
+	return [stilts, floor, walls, windows, roof, veranda, stair, outline, divide, porch, steps, panes, hearth, sizes, scale]
+
+
+static func _dock_house_plan() -> Array:
+	## The dock house over two sheets: from the side on the left, the shore,
+	## the walkway out in its sections and the house up on its piles over the
+	## water; from above on the right, the walkway, windows, hearth and
+	## mooring post. 12 groups.
+	var floor_y := -0.02
+	var shore := [_l(-0.47, -0.03, -0.4, -0.03), _l(-0.4, -0.03, -0.34, -0.14), _l(-0.34, -0.14, -0.02, -0.14)]
+	var water := _waves(-0.37, -0.02, -0.085, 10)
+	var piles := []
+	for x in [-0.3, -0.195, -0.137, -0.08, -0.035]:
+		piles.append(_l(x, -0.14, x, floor_y - 0.005))
+	var deck := [_l(-0.2, floor_y, -0.03, floor_y), _l(-0.2, floor_y - 0.008, -0.03, floor_y - 0.008)]
+	var walls := [_l(-0.2, floor_y, -0.2, floor_y + 0.0625), _l(-0.075, floor_y, -0.075, floor_y + 0.0625), _l(-0.2, floor_y + 0.0625, -0.075, floor_y + 0.0625)]
+	walls.append_array(_rect(-0.15, floor_y + 0.022, -0.125, floor_y + 0.045))
+	var roof := [_l(-0.21, floor_y + 0.055, -0.1375, floor_y + 0.1), _l(-0.1375, floor_y + 0.1, -0.03, floor_y + 0.04), _l(-0.21, floor_y + 0.055, -0.03, floor_y + 0.04),
+		_l(-0.035, floor_y, -0.035, floor_y + 0.042)]
+	var walk := [_l(-0.4, -0.03, -0.2, floor_y), _l(-0.4, -0.01, -0.2, floor_y + 0.02), _l(-0.3, -0.025, -0.3, -0.005), _l(-0.4, -0.03, -0.4, -0.01)]
+	var cx := 0.235
+	var cy := 0.055
+	var house := _rect(cx - 0.075, cy - 0.075, cx + 0.075, cy + 0.075)
+	house.append_array(_rect(cx - 0.075, cy - 0.125, cx + 0.075, cy - 0.075))
+	var walkway := [_l(0.02, cy - 0.02, cx - 0.075, cy - 0.02), _l(0.02, cy + 0.02, cx - 0.075, cy + 0.02)]
+	for x in [0.04, 0.1]:
+		walkway.append(_l(x, cy - 0.02, x, cy + 0.02))
+	var panes := [_l(cx - 0.012, cy + 0.081, cx + 0.012, cy + 0.081), _l(cx - 0.081, cy + 0.03, cx - 0.081, cy + 0.054),
+		_l(cx + 0.081, cy - 0.012, cx + 0.081, cy + 0.012), _l(cx - 0.06, cy - 0.081, cx - 0.036, cy - 0.081),
+		_l(cx + 0.015, cy - 0.081, cx + 0.015, cy - 0.069), _l(cx + 0.045, cy - 0.081, cx + 0.045, cy - 0.069)]
+	var hx := cx + 0.048
+	var hy := cy + 0.048
+	var fittings := _rect(hx - 0.01, hy - 0.01, hx + 0.01, hy + 0.01)
+	fittings.append(_l(hx - 0.01, hy - 0.01, hx + 0.01, hy + 0.01))
+	fittings.append_array(_rect(cx + 0.055, cy - 0.118, cx + 0.067, cy - 0.106))
+	var sizes := _span(cx - 0.075, cx + 0.075, cy + 0.095)
+	sizes.append_array(_rise(cx + 0.1, cy - 0.075, cy + 0.075))
+	for y in [-0.1, -0.13]:
+		sizes.append_array(_waves(0.06, 0.4, y, 8))
+	return [shore, water, piles, deck, walls, roof, walk, house, walkway, panes, fittings, sizes]
 
 
 func on_sheet(at: Vector3, p: Vector2) -> Vector3:
